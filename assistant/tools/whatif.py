@@ -224,6 +224,91 @@ class WhatIf:
                           for t in rows],
                 "note": "Projected: open spots filled with the average player each team's money can buy."}
 
+    # ------------------------------------------------------------------ trades
+    def _trade_result(self, me_i, partner_i, give, get):
+        """Expected roto points for both teams after I send `give` to partner and receive `get`.
+        Budgets and open spots don't change, so each team's filler for open spots stays the same."""
+        b = self.b
+        teams = b.teams
+        new_rosters = {}
+        for ti, out, inn in ((me_i, give, get), (partner_i, get, give)):
+            ids = {p["id"] for p in out}
+            new_rosters[ti] = [r[0] for r in teams[ti].roster if r[0]["id"] not in ids] + list(inn)
+        tots = {t.i: (b.team_totals(new_rosters[t.i], t.fill) if t.i in new_rosters else t.tot) for t in teams}
+        pts = {ti: b.roto_points(tots[ti], [tots[o.i] for o in teams if o.i != ti]) for ti in new_rosters}
+        return pts
+
+    def _trade_row(self, me_i, partner_i, give, get, pts):
+        b, teams = self.b, self.b.teams
+        cats = [c for c in b.cats if b.st["weights"][c] > 0]
+
+        def side(ti):
+            d = {c: pts[ti][c] - teams[ti].pts[c] for c in cats}
+            return {"pts_before": _r(teams[ti].pts["total"]), "pts_after": _r(pts[ti]["total"]),
+                    "change": _r(pts[ti]["total"] - teams[ti].pts["total"]),
+                    "gains": {c: _r(v, 1) for c, v in sorted(d.items(), key=lambda kv: -kv[1]) if v >= 0.05},
+                    "losses": {c: _r(v, 1) for c, v in sorted(d.items(), key=lambda kv: kv[1]) if v <= -0.05}}
+        return {"partner": teams[partner_i].name, "i_give": [p["name"] for p in give], "i_get": [p["name"] for p in get],
+                "me": side(me_i), "them": side(partner_i)}
+
+    def find_trades(self, partner=None, include_2_for_1=False, min_gain=0.1, limit=5):
+        """Trades where both teams gain expected roto points, from rosters recorded so far."""
+        b, me_i = self.b, self.b.st["me"]
+        mine = [r[0] for r in b.teams[me_i].roster]
+        if not mine:
+            return {"trades": [], "note": "My team has no players yet, so there's nothing to trade."}
+        partners = [b.team_index(partner)] if partner is not None else [t.i for t in b.teams if t.i != me_i]
+        if me_i in partners:
+            raise ValueError("Pick another team as the partner.")
+        offers = [[p] for p in mine]
+        if include_2_for_1:
+            offers += [[a, c] for k, a in enumerate(mine) for c in mine[k + 1:]]
+        rows, checked = [], 0
+        for pi in partners:
+            theirs = [r[0] for r in b.teams[pi].roster]
+            for give in offers:
+                for g in theirs:
+                    checked += 1
+                    pts = self._trade_result(me_i, pi, give, [g])
+                    dm = pts[me_i]["total"] - b.teams[me_i].pts["total"]
+                    dt = pts[pi]["total"] - b.teams[pi].pts["total"]
+                    if dm >= min_gain and dt >= min_gain:
+                        rows.append((min(dm, dt), dm, self._trade_row(me_i, pi, give, [g], pts)))
+        rows.sort(key=lambda r: (-r[0], -r[1]))
+        out = {"trades_checked": checked, "trades_found": len(rows), "trades": [r[2] for r in rows[: int(limit)]],
+               "how_ranked": "by the smaller of the two teams' gains, so both sides have a reason to say yes",
+               "note": "Projected season roto points; budgets don't change in a trade. Positions aren't checked. "
+                       "In a 2-for-1 the open roster spot is filled at replacement level, and the team getting two "
+                       "players is held to the same season games cap."}
+        if not rows:
+            out["note"] = ("No trade found where both teams gain at least " + str(min_gain) +
+                           " points. Try include_2_for_1, another partner, or a lower min_gain.")
+        return out
+
+    def evaluate_trade(self, give, get, partner=None):
+        """Judge one specific trade or counteroffer: what each side gains and loses."""
+        b, me_i = self.b, self.b.st["me"]
+        gv = [self._player(n) for n in give]
+        gt = [self._player(n) for n in get]
+        owner = {s["pid"]: s["team"] for s in b.st["sales"]}
+        for p in gv:
+            if owner.get(p["id"]) != me_i:
+                raise ValueError(f"{p['name']} isn't on my team.")
+        teams_of_get = {owner.get(p["id"]) for p in gt}
+        if None in teams_of_get or me_i in teams_of_get or len(teams_of_get) != 1:
+            raise ValueError("Everyone I get must come from one other team's roster.")
+        pi = teams_of_get.pop()
+        if partner is not None and b.team_index(partner) != pi:
+            raise ValueError(f"Those players belong to {b.teams[pi].name}.")
+        pts = self._trade_result(me_i, pi, gv, gt)
+        row = self._trade_row(me_i, pi, gv, gt, pts)
+        dm, dt = row["me"]["change"], row["them"]["change"]
+        row["verdict"] = ("Both teams gain: a fair pitch." if dm > 0 and dt > 0 else
+                          "Good for me, bad for them: expect a no." if dm > 0 else
+                          "Good for them, bad for me: decline or ask for more." if dt > 0 else
+                          "Both teams lose: skip it.")
+        return row
+
     def record_sale(self, player, team, price):
         return self.b.record_sale(player, team, price)
 
@@ -277,6 +362,20 @@ TOOL_SPECS = [
     {"name": "standings",
      "description": "Projected roto standings for all teams from the auction so far.",
      "input_schema": {"type": "object", "properties": {}}},
+    {"name": "find_trades",
+     "description": "Find trades between my team and another team where BOTH teams gain expected roto points, "
+                    "from the rosters recorded so far. Optional partner team, 2-for-1 offers, minimum gain.",
+     "input_schema": {"type": "object", "properties": {
+         "partner": {"type": "string", "description": "Team name or index; omit to search every team"},
+         "include_2_for_1": {"type": "boolean", "description": "Also try 2 of mine for 1 of theirs"},
+         "min_gain": {"type": "number", "description": "Minimum roto-point gain for each side (default 0.1)"},
+         "limit": {"type": "integer", "default": 5}}}},
+    {"name": "evaluate_trade",
+     "description": "Judge one specific trade or counteroffer: I give these players, I get those (all from one "
+                    "other team). Returns both teams' roto points before/after and category gains/losses.",
+     "input_schema": {"type": "object", "properties": {
+         "give": {"type": "array", "items": {"type": "string"}}, "get": {"type": "array", "items": {"type": "string"}},
+         "partner": {"type": "string"}}, "required": ["give", "get"]}},
     {"name": "record_sale",
      "description": "Record that a player was sold to a team (name or index; 'me' for my team) for a price.",
      "input_schema": {"type": "object", "properties": {

@@ -31,6 +31,7 @@ NEWS_TEXTS = ["Left calf strain, out 2-3 weeks", "Right hamstring strain", "torn
 
 def cases():
     st = json.loads((EVAL / "mid_auction_state.json").read_text())
+    late = json.loads((EVAL / "late_draft_state.json").read_text())
     out = []
     for f in ["questions.jsonl", "questions_muse.jsonl"]:
         p = EVAL / f
@@ -66,6 +67,15 @@ def cases():
             ["player_card", {"name": "jokic"}], ["player_card", {"name": "Sengun", "price": 30}],
             ["bid_check", {"name": "Jayson Tatum", "price": 500}], ["bid_check", {"name": "Nikola Jokic", "price": 5}],
             ["punt_scenario", {"categories": ["AST", "TO"], "limit": 5}]]},
+        {"id": "trades", "state": late, "steps": [["find_trades", {}], ["find_trades", {"include_2_for_1": True, "limit": 8}],
+                                                  ["find_trades", {"partner": "Team 2", "min_gain": 0}],
+                                                  ["find_trades", {"partner": "me"}],
+                                                  ["evaluate_trade", {"give": ["Jamal Murray"], "get": ["Zion Williamson"]}],
+                                                  ["evaluate_trade", {"give": ["Tyrese Maxey", "Jayson Tatum"], "get": ["Nikola Jokic"]}],
+                                                  ["evaluate_trade", {"give": ["Nikola Jokic"], "get": ["Jamal Murray"]}],
+                                                  ["evaluate_trade", {"give": ["Jamal Murray"], "get": ["Zion Williamson", "Jokic"]}],
+                                                  ["evaluate_trade", {"give": ["Jamal Murray"], "get": ["Zion Williamson"], "partner": "Team 5"}]]},
+        {"id": "trades empty", "state": None, "steps": [["find_trades", {}]]},
         {"id": "errors", "state": st, "steps": [["player_card", {"name": "LeBron Jamesson"}]]},
         {"id": "err2", "state": st, "steps": [["find_targets", {"position": "QB"}]]},
         {"id": "err3", "state": st, "steps": [["find_targets", {"need_categories": ["dunks"]}]]},

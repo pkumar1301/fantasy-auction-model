@@ -87,6 +87,7 @@
   }
 
   const deepCopy = o => JSON.parse(JSON.stringify(o));
+  const pyStr = v => (typeof v === "number" ? String(v) : String(v));
   const fmtList = a => "[" + a.map(x => "'" + x + "'").join(", ") + "]";
 
   // ---------------------------------------------------------------- the board (engine.py)
@@ -432,6 +433,70 @@
         return { team: t.name, me: t.i === b.st.me, money_left: t.left, open_spots: t.open, roto_points: t.rp.total, by_category: bc }; }),
         note: "Projected: open spots filled with the average player each team's money can buy." };
     }
+    _tradeResult(meI, partnerI, give, get) {
+      const b = this.b, teams = b.teams, newRosters = {};
+      for (const [ti, out, inn] of [[meI, give, get], [partnerI, get, give]]) {
+        const ids = new Set(out.map(p => p.id));
+        newRosters[ti] = teams[ti].roster.map(r => r[0]).filter(p => !ids.has(p.id)).concat(inn);
+      }
+      const tots = {};
+      for (const t of teams) tots[t.i] = (t.i in newRosters) ? b.teamTotals(newRosters[t.i], t.fill) : t.tot;
+      const pts = {};
+      for (const ti of Object.keys(newRosters).map(Number)) pts[ti] = b.rotoPoints(tots[ti], teams.filter(o => o.i !== ti).map(o => tots[o.i]));
+      return pts;
+    }
+    _tradeRow(meI, partnerI, give, get, pts) {
+      const b = this.b, teams = b.teams, cats = b.cats.filter(c => b.st.weights[c] > 0);
+      const side = ti => {
+        const d = cats.map(c => [c, pts[ti][c] - teams[ti].pts[c]]);
+        const gains = {}, losses = {};
+        for (const [c, v] of [...d].sort((x, y) => (-x[1]) - (-y[1]))) if (v >= 0.05) gains[c] = _r(v, 1);
+        for (const [c, v] of [...d].sort((x, y) => x[1] - y[1])) if (v <= -0.05) losses[c] = _r(v, 1);
+        return { pts_before: _r(teams[ti].pts.total), pts_after: _r(pts[ti].total), change: _r(pts[ti].total - teams[ti].pts.total), gains, losses };
+      };
+      return { partner: teams[partnerI].name, i_give: give.map(p => p.name), i_get: get.map(p => p.name), me: side(meI), them: side(partnerI) };
+    }
+    find_trades({ partner = null, include_2_for_1 = false, min_gain = 0.1, limit = 5 } = {}) {
+      const b = this.b, meI = b.st.me;
+      const mine = b.teams[meI].roster.map(r => r[0]);
+      if (!mine.length) return { trades: [], note: "My team has no players yet, so there's nothing to trade." };
+      const partners = (partner !== null && partner !== undefined) ? [b.teamIndex(partner)] : b.teams.filter(t => t.i !== meI).map(t => t.i);
+      if (partners.includes(meI)) throw new Error("Pick another team as the partner.");
+      let offers = mine.map(p => [p]);
+      if (include_2_for_1) mine.forEach((a, k) => mine.slice(k + 1).forEach(c => offers.push([a, c])));
+      const rows = []; let checked = 0;
+      for (const pi of partners) {
+        const theirs = b.teams[pi].roster.map(r => r[0]);
+        for (const give of offers) for (const g of theirs) {
+          checked++;
+          const pts = this._tradeResult(meI, pi, give, [g]);
+          const dm = pts[meI].total - b.teams[meI].pts.total, dt = pts[pi].total - b.teams[pi].pts.total;
+          if (dm >= min_gain && dt >= min_gain) rows.push([Math.min(dm, dt), dm, this._tradeRow(meI, pi, give, [g], pts)]);
+        }
+      }
+      rows.sort((x, y) => (-x[0]) - (-y[0]) || (-x[1]) - (-y[1]));
+      const out = { trades_checked: checked, trades_found: rows.length, trades: rows.slice(0, parseInt(limit, 10)).map(r => r[2]),
+        how_ranked: "by the smaller of the two teams' gains, so both sides have a reason to say yes",
+        note: "Projected season roto points; budgets don't change in a trade. Positions aren't checked. In a 2-for-1 the open roster spot is filled at replacement level, and the team getting two players is held to the same season games cap." };
+      if (!rows.length) out.note = "No trade found where both teams gain at least " + pyStr(min_gain) + " points. Try include_2_for_1, another partner, or a lower min_gain.";
+      return out;
+    }
+    evaluate_trade({ give = [], get = [], partner = null } = {}) {
+      const b = this.b, meI = b.st.me;
+      const gv = give.map(n => this._player(n)), gt = get.map(n => this._player(n));
+      const owner = new Map(b.st.sales.map(s => [s.pid, s.team]));
+      for (const p of gv) if (owner.get(p.id) !== meI) throw new Error(`${p.name} isn't on my team.`);
+      const tg = new Set(gt.map(p => owner.has(p.id) ? owner.get(p.id) : null));
+      if (tg.has(null) || tg.has(meI) || tg.size !== 1) throw new Error("Everyone I get must come from one other team's roster.");
+      const pi = [...tg][0];
+      if (partner !== null && partner !== undefined && b.teamIndex(partner) !== pi) throw new Error(`Those players belong to ${b.teams[pi].name}.`);
+      const pts = this._tradeResult(meI, pi, gv, gt);
+      const row = this._tradeRow(meI, pi, gv, gt, pts);
+      const dm = row.me.change, dt = row.them.change;
+      row.verdict = dm > 0 && dt > 0 ? "Both teams gain: a fair pitch." : dm > 0 ? "Good for me, bad for them: expect a no."
+        : dt > 0 ? "Good for them, bad for me: decline or ask for more." : "Both teams lose: skip it.";
+      return row;
+    }
     record_sale({ player, team, price } = {}) { return this.b.recordSale(player, team, price); }
     undo_sale({ player } = {}) { return this.b.undoSale(player); }
     set_category_weights({ weights } = {}) {
@@ -602,6 +667,13 @@
     { name: "punt_scenario", description: "Hypothetical: punt one or more categories. Shows biggest risers/fallers in value and my projected points. Does not change the board. " + CATS_DESC,
       inputSchema: { type: "object", properties: { categories: { type: "array", items: { type: "string" } }, limit: { type: "integer" } }, required: ["categories"] } },
     { name: "standings", description: "Projected roto standings for all teams from the auction so far.", inputSchema: { type: "object", properties: {} } },
+    { name: "find_trades", description: "Find trades between my team and another team where BOTH teams gain expected roto points, from the rosters recorded so far. Optional partner team, 2-for-1 offers, minimum gain.",
+      inputSchema: { type: "object", properties: { partner: { type: "string", description: "Team name or index; omit to search every team" },
+        include_2_for_1: { type: "boolean", description: "Also try 2 of mine for 1 of theirs" },
+        min_gain: { type: "number", description: "Minimum roto-point gain for each side (default 0.1)" }, limit: { type: "integer", default: 5 } } } },
+    { name: "evaluate_trade", description: "Judge one specific trade or counteroffer: I give these players, I get those (all from one other team). Returns both teams' roto points before/after and category gains/losses.",
+      inputSchema: { type: "object", properties: { give: { type: "array", items: { type: "string" } }, get: { type: "array", items: { type: "string" } },
+        partner: { type: "string" } }, required: ["give", "get"] } },
     { name: "record_sale", description: "Record that a player was sold to a team (name or index; 'me' for my team) for a price.",
       inputSchema: { type: "object", properties: { player: { type: "string" }, team: { type: "string" }, price: { type: "integer" } }, required: ["player", "team", "price"] } },
     { name: "undo_sale", description: "Remove a recorded sale.", inputSchema: { type: "object", properties: { player: { type: "string" } }, required: ["player"] } },
@@ -616,7 +688,7 @@
         minutes_change_pct: { type: "number", description: "e.g. +15 for a bigger role, -20 for a smaller one" } }, required: ["player"] } },
   ];
   const WHATIF_NAMES = ["team_summary", "find_targets", "player_card", "bid_check", "compare_players", "punt_scenario",
-    "standings", "record_sale", "undo_sale", "set_category_weights"];
+    "standings", "find_trades", "evaluate_trade", "record_sale", "undo_sale", "set_category_weights"];
 
   class Toolbox {
     constructor(board, extra, opts) { this.board = board; this.whatif = new WhatIf(board); this.news = new News(board, extra, opts); this.specs = TOOL_SPECS; }

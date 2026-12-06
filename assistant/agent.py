@@ -18,7 +18,22 @@ from .tools import news
 from .tools.whatif import TOOL_SPECS as WHATIF_SPECS
 from .tools.whatif import WhatIf
 
-DEFAULT_MODEL = "claude-sonnet-5-5"
+DEFAULT_MODEL = "claude-sonnet-5-5"     # Claude API name
+PARLEY_MODEL = "claude-sonnet-5"         # the same family's name on MIT's Parley (ANTHROPIC_BASE_URL=https://parley.api.mit.edu)
+THINKS_BY_DEFAULT = {"claude-sonnet-5"}  # models that think unless told not to (from the Lecture 17 demo's notes)
+
+
+def default_model() -> str:
+    if os.getenv("ANTHROPIC_MODEL"):
+        return os.environ["ANTHROPIC_MODEL"]
+    return PARLEY_MODEL if "parley" in os.getenv("ANTHROPIC_BASE_URL", "") else DEFAULT_MODEL
+
+
+def thinking_param(model: str):
+    """ANTHROPIC_THINKING = disabled | adaptive | omit. Default: disabled for models that think unless told
+    not to (faster, cheaper, and the tools do the real work), otherwise send nothing."""
+    mode = os.getenv("ANTHROPIC_THINKING") or ("disabled" if model in THINKS_BY_DEFAULT else "omit")
+    return {"disabled": {"type": "disabled"}, "adaptive": {"type": "adaptive"}}.get(mode)
 LOG_DIR = ROOT / "logs"
 
 
@@ -56,7 +71,8 @@ class Agent:
         load_env()
         import anthropic  # imported here so the tools work without the SDK installed
         self.client = anthropic.Anthropic()
-        self.model = model or os.getenv("ANTHROPIC_MODEL", DEFAULT_MODEL)
+        self.model = model or default_model()
+        self.thinking = thinking_param(self.model)
         self.tools = Toolbox(board)
         self.max_rounds = max_tool_rounds
         self.system = rules_text(board)
@@ -76,10 +92,11 @@ class Agent:
         self.messages.append({"role": "user", "content": question})
         calls, usage, t0 = [], {"input_tokens": 0, "output_tokens": 0}, time.time()
         for _ in range(self.max_rounds):
+            extra = {"thinking": self.thinking} if self.thinking else {}
             resp = self.client.messages.create(
-                model=self.model, max_tokens=1500,
+                model=self.model, max_tokens=4000,
                 system=[{"type": "text", "text": self.system, "cache_control": {"type": "ephemeral"}}],
-                tools=self.tools.specs, messages=self.messages)
+                tools=self.tools.specs, messages=self.messages, **extra)
             usage["input_tokens"] += resp.usage.input_tokens
             usage["output_tokens"] += resp.usage.output_tokens
             self.messages.append({"role": "assistant", "content": [b.model_dump() for b in resp.content]})

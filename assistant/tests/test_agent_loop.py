@@ -58,7 +58,7 @@ def main():
     check(r["usage"] == {"input_tokens": 400, "output_tokens": 80}, "token usage summed")
     check("14-team" in fake.calls[0]["system"][0]["text"], "system prompt filled from board settings")
     check("my max is $0" in fake.calls[0]["system"][0]["text"], "no-bid rule (my max $0) in system prompt")
-    check(len(fake.calls[0]["tools"]) == 15, "all 15 tools offered")
+    check(len(fake.calls[0]["tools"]) == 17, "all 17 tools offered")
     print("PASS" if ok else "FAIL")
     return 0 if ok else 1
 

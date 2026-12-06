@@ -1,0 +1,200 @@
+{
+ "me": 0,
+ "sales": [
+  {
+   "pid": 0,
+   "team": 1,
+   "price": 98
+  },
+  {
+   "pid": 1,
+   "team": 2,
+   "price": 90
+  },
+  {
+   "pid": 2,
+   "team": 3,
+   "price": 85
+  },
+  {
+   "pid": 3,
+   "team": 4,
+   "price": 80
+  },
+  {
+   "pid": 4,
+   "team": 0,
+   "price": 62
+  },
+  {
+   "pid": 5,
+   "team": 5,
+   "price": 60
+  },
+  {
+   "pid": 6,
+   "team": 6,
+   "price": 55
+  },
+  {
+   "pid": 7,
+   "team": 7,
+   "price": 52
+  },
+  {
+   "pid": 9,
+   "team": 8,
+   "price": 40
+  },
+  {
+   "pid": 10,
+   "team": 0,
+   "price": 48
+  },
+  {
+   "pid": 12,
+   "team": 9,
+   "price": 47
+  },
+  {
+   "pid": 13,
+   "team": 10,
+   "price": 45
+  },
+  {
+   "pid": 15,
+   "team": 11,
+   "price": 41
+  },
+  {
+   "pid": 16,
+   "team": 12,
+   "price": 44
+  },
+  {
+   "pid": 14,
+   "team": 0,
+   "price": 38
+  },
+  {
+   "pid": 99,
+   "team": 1,
+   "price": 12
+  },
+  {
+   "pid": 82,
+   "team": 2,
+   "price": 13
+  },
+  {
+   "pid": 20,
+   "team": 3,
+   "price": 20
+  },
+  {
+   "pid": 11,
+   "team": 4,
+   "price": 45
+  },
+  {
+   "pid": 29,
+   "team": 5,
+   "price": 28
+  },
+  {
+   "pid": 24,
+   "team": 6,
+   "price": 25
+  },
+  {
+   "pid": 65,
+   "team": 7,
+   "price": 15
+  },
+  {
+   "pid": 27,
+   "team": 8,
+   "price": 30
+  },
+  {
+   "pid": 50,
+   "team": 9,
+   "price": 9
+  },
+  {
+   "pid": 46,
+   "team": 10,
+   "price": 21
+  },
+  {
+   "pid": 18,
+   "team": 11,
+   "price": 35
+  },
+  {
+   "pid": 68,
+   "team": 12,
+   "price": 22
+  },
+  {
+   "pid": 23,
+   "team": 13,
+   "price": 40
+  }
+ ],
+ "teams": [
+  {
+   "name": "My team"
+  },
+  {
+   "name": "Team 2"
+  },
+  {
+   "name": "Team 3"
+  },
+  {
+   "name": "Team 4"
+  },
+  {
+   "name": "Team 5"
+  },
+  {
+   "name": "Team 6"
+  },
+  {
+   "name": "Team 7"
+  },
+  {
+   "name": "Team 8"
+  },
+  {
+   "name": "Team 9"
+  },
+  {
+   "name": "Team 10"
+  },
+  {
+   "name": "Team 11"
+  },
+  {
+   "name": "Team 12"
+  },
+  {
+   "name": "Team 13"
+  },
+  {
+   "name": "Team 14"
+  }
+ ],
+ "weights": {
+  "FG": 1.0,
+  "FT": 1.0,
+  "3PM": 1.0,
+  "PTS": 1.0,
+  "REB": 1.0,
+  "AST": 1.0,
+  "STL": 1.0,
+  "BLK": 1.0,
+  "TO": 1.0
+ }
+}

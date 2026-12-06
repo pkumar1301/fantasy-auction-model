@@ -110,6 +110,26 @@ def main():
     w2.set_category_weights({"FT%": 0})
     check(b2.st["weights"]["FT"] == 0 and b2.me.pts["total"] != me.pts["total"], "set_category_weights applies a punt")
 
+    # --- trades (late-draft sample: every team has 2-5 players)
+    late = json.loads((HERE / "eval" / "late_draft_state.json").read_text())
+    bl = Board(data, late)
+    wl = WhatIf(bl)
+    before_state = json.dumps(bl.export_state(), sort_keys=True)
+    tr = wl.find_trades(include_2_for_1=True)
+    check(tr["trades_found"] >= 1 and all(t["me"]["change"] >= 0.1 and t["them"]["change"] >= 0.1 for t in tr["trades"]),
+          "find_trades: every trade gains >= 0.1 for both sides")
+    mins = [min(t["me"]["change"], t["them"]["change"]) for t in tr["trades"]]
+    check(mins == sorted(mins, reverse=True), "find_trades: ranked by the smaller side's gain")
+    ev = wl.evaluate_trade(["Jamal Murray"], ["Zion Williamson"])
+    check(ev["partner"] == "Team 2" and ev["verdict"] and "pts_after" in ev["me"], "evaluate_trade: partner found from rosters")
+    t0 = tr["trades"][0]
+    ev2 = wl.evaluate_trade(t0["i_give"], t0["i_get"])
+    check(ev2["me"]["change"] == t0["me"]["change"] and ev2["them"]["change"] == t0["them"]["change"], "evaluate_trade agrees with find_trades")
+    check(raises(wl.evaluate_trade, ["Nikola Jokic"], ["Jamal Murray"]), "evaluate_trade: can't give a player I don't have")
+    check(raises(wl.evaluate_trade, ["Jamal Murray"], ["Zion Williamson", "Victor Wembanyama"]), "evaluate_trade: players from two teams rejected")
+    check(json.dumps(bl.export_state(), sort_keys=True) == before_state, "trades never change the board")
+    check(WhatIf(Board(data)).find_trades()["trades"] == [], "find_trades on an empty draft says there's nothing to trade")
+
     # --- 12-team board loads too
     b12 = Board(load_board_data(HERE.parent / "docs" / "players_12.js"))
     check(b12.S["teams"] == 12 and WhatIf(b12).team_summary()["max_points"] == 108, "12-team board works")
@@ -239,7 +259,7 @@ def main():
     # --- toolbox dispatch
     tb = Toolbox(Board(data, STATE))
     names = [s["name"] for s in tb.specs]
-    check(len(names) == len(set(names)) == 15, "15 tools, unique names")
+    check(len(names) == len(set(names)) == 17, "17 tools, unique names")
     check(all(s["input_schema"]["type"] == "object" for s in tb.specs), "every tool has an object schema")
     check(raises(tb.call, "drop_table", {}), "unknown tool rejected")
 
