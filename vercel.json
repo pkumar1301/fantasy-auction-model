@@ -1,0 +1,11 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "node assistant/web/build_site.js",
+  "installCommand": "echo no install needed",
+  "outputDirectory": "public",
+  "framework": null,
+  "functions": {
+    "api/chat.js": { "maxDuration": 300, "includeFiles": "assistant/web/{gm_core.js,gm_data.json,news_live.js,server_agent.js}" },
+    "api/health.js": { "maxDuration": 60, "includeFiles": "assistant/web/{gm_core.js,gm_data.json,news_live.js,server_agent.js}" }
+  }
+}

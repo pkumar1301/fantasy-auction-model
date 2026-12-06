@@ -61,6 +61,8 @@ class Toolbox:
             return getattr(self.whatif, name)(**args)
         if name == "news_impact":
             return news.news_impact(self.board, **args)
+        if name == "roster_news":
+            return news.roster_news(self.board, **args)
         if name in ("injury_history", "latest_injury_report", "rss_news", "search_news"):
             return getattr(news, name)(**args)
         raise ValueError(f"Unknown tool {name}")

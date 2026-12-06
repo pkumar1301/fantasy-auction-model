@@ -76,6 +76,49 @@ python3 -m assistant.eval.run_conversations --backend claude-code --model sonnet
 
 Results so far: `assistant/eval/RESULTS.md`.
 
+## Deploy on Vercel (a link for the team, runs on MIT Parley)
+
+The web version is a static page plus two serverless functions (`api/chat.js`, `api/health.js`). The
+functions run the same tools in JavaScript (`assistant/web/gm_core.js`, parity-tested against the Python)
+plus live news (`assistant/web/news_live.js`), and call Claude through Parley with your key. Vercel's free
+plan allows 5 minutes per request. Netlify's free plan stops at 10 seconds, which is too short for an
+answer that needs several tool calls.
+
+1. Sign up at vercel.com with GitHub. Choose **Add New → Project** and import `pkumar1301/fantasy-auction-model`.
+   Leave the framework as **Other**: `vercel.json` already sets the build (`node assistant/web/build_site.js`).
+2. Add the **Environment Variables** before the first deploy:
+
+   | Name | Value |
+   |---|---|
+   | `ANTHROPIC_BASE_URL` | `https://parley.api.mit.edu` |
+   | `ANTHROPIC_API_KEY` | your Parley key (parley.mit.edu → Parley API) |
+   | `APP_PASSWORD` | any password you share with the team (strongly recommended: the key is yours) |
+   | `ANTHROPIC_MODEL` | optional, defaults to `claude-sonnet-5` on Parley |
+   | `TAVILY_API_KEY` / `BRAVE_API_KEY` / `EXA_API_KEY` | optional, for `search_news` |
+
+3. **Deploy**, then open `https://<your-project>.vercel.app/api/health?password=<APP_PASSWORD>`. You want
+   `"ok": true` and `"tool_use_works": true`. If not, the `problem` field says what to fix (key, model name).
+4. Share `https://<your-project>.vercel.app` and the password. Each push to `main` redeploys.
+
+What the web version adds over the published Claude page: live news (`rss_news`, `search_news`,
+`roster_news`), voice (mic button and "read answers aloud", using the browser's built-in speech
+recognition; it works best in Chrome and Edge), and no Claude account needed for visitors. Each visitor's
+draft is kept in their browser and sent with each question; the server keeps nothing.
+
+**Run it locally:** `node assistant/web/build_site.js && node assistant/web/dev_server.js`, then open
+http://localhost:3000. It reads the same `.env`. **Tests:** `node assistant/web/test_server.js` (server
+code, offline) and `python3 -m assistant.web.parity_test` (JS tools = Python tools).
+
+## Trades and roster news
+
+* `find_trades` searches 1-for-1 (optionally 2-for-1) trades between my team and every other team, keeping
+  only those where **both** teams gain projected roto points, ranked by the smaller side's gain.
+  `evaluate_trade` judges one specific offer or counteroffer. Claude writes the pitch from the other side's
+  point of view, using only the category gains the tool returns. Positions aren't checked.
+* `roster_news` is the alert check, run on demand: the newest headline for each player on my roster, and for
+  each one that mentions an injury or timeline, games missed, value before/after and the change in my team's
+  projected roto points. Push alerts (Telegram) wait on the Scout Board code.
+
 ## Browser version (share a link, no install, no API key)
 
 `assistant/web/` is the same assistant as a published Claude page. The tools run in the visitor's

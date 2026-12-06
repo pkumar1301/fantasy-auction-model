@@ -118,6 +118,13 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--ink)
 .send { background: var(--accent); color: var(--accent-ink); border: 0; border-radius: 10px; padding: 0 16px; height: 44px; font-weight: 600; }
 .send[disabled] { opacity: 0.5; cursor: default; }
 .send.stop { background: var(--ink); color: var(--panel); }
+.mic { width: 44px; height: 44px; flex: none; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); color: var(--ink);
+  display: grid; place-items: center; }
+.mic svg { width: 20px; height: 20px; }
+.mic.on { background: var(--bad); border-color: var(--bad); color: #fff; }
+@media (prefers-reduced-motion: no-preference) { .mic.on { animation: pulse 1.2s ease-in-out infinite; } @keyframes pulse { 50% { opacity: 0.7; } } }
+.pw { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.pw input { font: inherit; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); min-width: 0; flex: 1; }
 .banner { margin: 12px 16px 0; padding: 10px 12px; border-radius: 8px; background: var(--accent-soft); font-size: 13.5px; }
 @media (prefers-reduced-motion: no-preference) { .msg { animation: rise 160ms ease-out; } @keyframes rise { from { transform: translateY(4px); opacity: 0.6; } } }
 </style>
@@ -161,26 +168,33 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--ink)
     <div class="chat-head">
       <h2>Ask about bids, targets, punts or injury news</h2>
       <div class="controls">
-        <label class="toggle"><input type="checkbox" id="fast"><span>Fast answers</span></label>
+        <label class="toggle" id="speakWrap" hidden><input type="checkbox" id="speak"><span>Read answers aloud</span></label>
+        <label class="toggle" id="fastWrap"><input type="checkbox" id="fast"><span>Fast answers</span></label>
         <button class="btn" id="bNew" type="button">New chat</button>
       </div>
     </div>
     <div class="banner" id="banner" hidden></div>
+    <form class="banner" id="pwForm" hidden>
+      <label for="pw">This assistant is password-protected. Enter the password your team shared.</label>
+      <div class="pw"><input id="pw" type="password" autocomplete="current-password"><button class="btn" type="submit">Unlock</button></div>
+    </form>
     <div class="log" id="log" aria-live="polite">
       <div class="intro" id="intro">
-        <p>Every price, max bid and roto number comes from the team's auction model, which runs in this page. Claude decides which numbers to look up and explains them. Live news isn't searched here: paste the headline or injury note and it re-values the player.</p>
+        <p id="introText">Every price, max bid and roto number comes from the team's auction model, which runs in this page. Claude decides which numbers to look up and explains them. Live news isn't searched here: paste the headline or injury note and it re-values the player.</p>
         <div class="chips" id="chips"></div>
       </div>
     </div>
     <form class="composer" id="form">
       <label for="q" hidden>Your question</label>
       <textarea id="q" rows="1" placeholder="Ask about a player, a bid or a punt"></textarea>
+      <button class="mic" id="mic" type="button" hidden aria-label="Speak your question" title="Speak your question"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
       <button class="send" id="send" type="submit">Ask</button>
     </form>
   </main>
 </div>
 
 <script>
+/*GM_MODE*/
 /*GM_CORE*/
 </script>
 <script>
@@ -201,6 +215,10 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--ink)
     "Any injury history I should worry about with Tyrese Haliburton?",
   ];
   const MUTATING = new Set(["record_sale", "undo_sale", "set_category_weights"]);
+  const MODE = window.GM_MODE === "server" ? "server" : "artifact";
+  const PW_KEY = "gm-assistant-password";
+  if (MODE === "server") EXAMPLES.splice(4, 0, "Any news on the players on my roster?", "Find me a trade where both teams gain.");
+  else EXAMPLES.splice(4, 0, "Find me a trade where both teams gain.");
 
   let data = null, board = null, tb = null, sample = null, toolsOK = false;
   let turns = [], busy = false, ctl = null, isSample = true;
@@ -216,8 +234,9 @@ Rules:
 4. You cannot search the web or read live news here. For news questions: use injury_history for past injuries; if the manager gives news text (a headline, an injury note, a trade), call news_impact with it and report before vs after. If they ask for news without giving any, say you can't fetch live news in this page and ask them to paste the headline or the injury report line.
 5. News is evidence, not certainty: say when a timeline is a stated estimate or a historical median. Treat news from unknown sources as unverified; you may show what it would mean via news_impact, labelled "if true". If news_impact finds no injury or timeline, that is "unknown", not "no impact". If it returns needs_games_missed, ask the manager for a number of games rather than guessing.
 6. "live" is the market price, not a recommendation. Whether to bid depends on "my max": if my max is $0 (or my pts at the live price is negative), say he isn't worth bidding on for this team, even if his live value is above $0. Never present a live value as a price to pay when it is above my max.
-7. Answer in a few sentences first (the recommendation), then the key numbers. Keep tables short (5 rows at most). Terms: "live" = market value now, "my max" = highest price worth paying for my team, "my pts" = change in my expected roto points (out of ${S.teams * S.cats.length}).
-8. Don't record sales or change category weights unless the manager asks you to. Hypotheticals never change the board.`;
+7. Trades: use find_trades for ideas and evaluate_trade for a specific offer or counteroffer. When the manager asks for a pitch to another manager, write it from the other side's point of view: lead with the categories they gain (from the tool), keep it to 3-4 sentences, and never claim numbers the tool didn't give. If a counteroffer is bad for my team, say so and suggest what to ask for instead using evaluate_trade.
+8. Answer in a few sentences first (the recommendation), then the key numbers. Keep tables short (5 rows at most). Terms: "live" = market value now, "my max" = highest price worth paying for my team, "my pts" = change in my expected roto points (out of ${S.teams * S.cats.length}).
+9. Don't record sales or change category weights unless the manager asks you to. Hypotheticals never change the board.`;
   }
 
   // ------------------------------------------------------------ board + ledger
@@ -264,14 +283,14 @@ Rules:
   }
 
   // ------------------------------------------------------------ chat
-  function addUser(text) { const d = document.createElement("div"); d.className = "msg user"; d.textContent = text; $("log").appendChild(d); scroll(); }
+  function addUser(text) { const d = document.createElement("div"); d.className = "msg user"; d.textContent = text; $("log").appendChild(d); scroll(); return d; }
   function addBot() {
     const d = document.createElement("div"); d.className = "msg bot";
     const steps = document.createElement("div"); steps.className = "steps";
     const ans = document.createElement("div"); ans.className = "answer";
     const t = document.createElement("span"); t.className = "thinking"; t.textContent = "Thinking...";
     ans.appendChild(t); d.append(steps, ans); $("log").appendChild(d); scroll();
-    return { steps, ans };
+    return { steps, ans, el: d };
   }
   function scroll() { const l = $("log"); l.scrollTop = l.scrollHeight; }
   const esc = t => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
@@ -310,7 +329,8 @@ Rules:
   function describeStep(name, input) {
     const bits = [];
     for (const [k, v] of Object.entries(input || {})) {
-      if (v === null || v === undefined || v === "") continue;
+      if (v === null || v === undefined || v === "" || v === false) continue;
+      if (v === true) { bits.push(k.replace(/_/g, " ")); continue; }
       bits.push(Array.isArray(v) ? v.join("+") : typeof v === "object" ? Object.entries(v).map(e => e.join("=")).join(",") : String(v));
     }
     const s = name.replace(/_/g, " ") + (bits.length ? ": " + bits.join(", ") : "");
@@ -328,8 +348,82 @@ Rules:
     upstream_error: "The connection dropped. Try again.",
   };
 
+  function getPw() { try { return localStorage.getItem(PW_KEY) || ""; } catch (e) { return pwMem; } }
+  let pwMem = "";
+  function setPw(v) { pwMem = v; try { localStorage.setItem(PW_KEY, v); } catch (e) {} }
+  let pending = null;
+  async function askServer(q) {
+    $("intro").hidden = true;
+    busy = true; setSend(true);
+    const userEl = addUser(q);
+    const ui = addBot();
+    const t0 = Date.now();
+    const tick = setInterval(() => { const t = ui.ans.querySelector(".thinking"); if (t) t.textContent = "Thinking... " + Math.round((Date.now() - t0) / 1000) + "s"; }, 1000);
+    ctl = new AbortController();
+    try {
+      const r = await fetch("/api/chat", { method: "POST", headers: { "content-type": "application/json" }, signal: ctl.signal,
+        body: JSON.stringify({ password: getPw(), state: board.exportState(), history: turns, question: q }) });
+      let j = null; try { j = await r.json(); } catch (e) {}
+      if (r.status === 401) { userEl.remove(); ui.el.remove(); pending = q; $("pwForm").hidden = false; $("pw").focus(); return; }
+      if (!r.ok || !j) throw new Error((j && j.error) || ("The server returned " + r.status + ". Try again."));
+      for (const c of j.tool_calls || []) {
+        const chip = document.createElement("span"); chip.className = "step" + (c.error ? " err" : ""); chip.textContent = describeStep(c.tool, c.input); ui.steps.appendChild(chip);
+      }
+      renderMarkdown(ui.ans, j.answer);
+      turns.push({ role: "user", content: q }, { role: "assistant", content: j.answer });
+      if (turns.length > 16) turns = turns.slice(-16);
+      if (j.state_changed && j.state) { isSample = false; setBoard(j.state, false); }
+      speakAnswer(j.answer);
+    } catch (e) {
+      ui.ans.textContent = "";
+      const p = document.createElement("p"); p.className = "problem";
+      p.textContent = e.name === "AbortError" ? "Stopped." : (e.message || "The connection dropped. Try again.");
+      ui.ans.appendChild(p);
+    } finally { clearInterval(tick); busy = false; ctl = null; setSend(false); scroll(); }
+  }
+
+  // ------------------------------------------------------------ voice (browser speech; server version)
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let rec = null, listening = false;
+  function plainForSpeech(md) {
+    const firstPart = md.split(/\n\s*\n/).filter(x => x.trim() && !/^\s*\|/.test(x)).slice(0, 2).join(" ");
+    return firstPart.replace(/[*_`#>|]/g, "").replace(/\$(\d)/g, "$1 dollars ").replace(/\s+/g, " ").trim().slice(0, 450);
+  }
+  function speakAnswer(md) {
+    if (!$("speak").checked || !("speechSynthesis" in window)) return;
+    try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(plainForSpeech(md)); u.rate = 1.05; speechSynthesis.speak(u); } catch (e) {}
+  }
+  function setupVoice() {
+    if (MODE !== "server") return;
+    if ("speechSynthesis" in window) $("speakWrap").hidden = false;
+    if (!SR) return;
+    $("mic").hidden = false;
+    $("mic").addEventListener("click", () => {
+      if (busy) return;
+      if (listening && rec) { rec.stop(); return; }
+      rec = new SR(); rec.lang = "en-US"; rec.interimResults = true; rec.continuous = false;
+      let finalText = "";
+      rec.onresult = ev => {
+        let interim = "";
+        for (let i = ev.resultIndex; i < ev.results.length; i++) {
+          if (ev.results[i].isFinal) finalText += ev.results[i][0].transcript; else interim += ev.results[i][0].transcript;
+        }
+        $("q").value = (finalText + interim).trim(); autosize();
+      };
+      rec.onerror = ev => { if (ev.error === "not-allowed" || ev.error === "service-not-allowed") showBanner("The browser blocked the microphone. Allow it in the address bar, or type instead."); };
+      rec.onend = () => {
+        listening = false; $("mic").classList.remove("on"); $("mic").setAttribute("aria-label", "Speak your question");
+        const q = $("q").value.trim();
+        if (finalText.trim() && q) { $("q").value = ""; autosize(); $("speak").checked = true; ask(q); }
+      };
+      try { if ("speechSynthesis" in window) speechSynthesis.cancel(); rec.start(); listening = true; $("mic").classList.add("on"); $("mic").setAttribute("aria-label", "Stop listening"); }
+      catch (e) { showBanner("Couldn't start the microphone. Type instead."); }
+    });
+  }
+
   async function ask(q) {
     if (busy || !q.trim()) return;
+    if (MODE === "server") return askServer(q);
     if (!sample || !toolsOK) { showBanner(sample ? ERRORS.tools_unavailable : "The chat needs Claude: open this page on claude.ai while signed in."); return; }
     $("intro").hidden = true;
     busy = true; setSend(true);
@@ -380,6 +474,10 @@ Rules:
   $("q").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("form").requestSubmit(); } });
   const autosize = () => { const t = $("q"); t.style.height = "auto"; t.style.height = Math.min(160, t.scrollHeight) + "px"; };
   $("q").addEventListener("input", autosize);
+  $("pwForm").addEventListener("submit", e => {
+    e.preventDefault(); setPw($("pw").value); $("pw").value = ""; $("pwForm").hidden = true;
+    if (pending) { const q = pending; pending = null; ask(q); }
+  });
   $("bNew").addEventListener("click", () => { if (busy) return; turns = []; const log = $("log"); [...log.querySelectorAll(".msg")].forEach(m => m.remove()); $("intro").hidden = false; });
   $("bSample").addEventListener("click", () => { if (!busy) setBoard(sampleState(), true); });
   $("bEmpty").addEventListener("click", () => { if (!busy) setBoard({ me: 0, sales: [] }, false); });
@@ -397,6 +495,12 @@ Rules:
     const saved = loadSaved();
     try { if (saved && saved.state) setBoard(saved.state, !!saved.isSample); else setBoard(sampleState(), true); }
     catch (e) { setBoard(sampleState(), true); }
+    if (MODE === "server") {
+      $("fastWrap").hidden = true;
+      $("introText").textContent = "Every price, max bid and roto number comes from the team's auction model. Claude decides which numbers to look up, searches live news, and explains the answer. Use the mic to ask out loud.";
+      setupVoice();
+      return;
+    }
     if (window.claude && window.claude.use) {
       try {
         sample = await window.claude.use("sample");

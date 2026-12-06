@@ -51,7 +51,7 @@ def main():
     check("my max is $0" in init["instructions"] and "14-team" in init["instructions"], "rules sent as server instructions")
     check(c.send("notifications/initialized", notify=True) is None, "notification gets no reply")
     tools = c.send("tools/list")["result"]["tools"]
-    check(len(tools) == 17 and all("inputSchema" in t for t in tools), "17 tools listed with input schemas")
+    check(len(tools) == 18 and all("inputSchema" in t for t in tools), "18 tools listed with input schemas")
     s, err = c.call("team_summary", {})
     check(not err and s["budget_left"] == 90 and s["open_spots"] == 8, "team_summary from the --state file")
     t, err = c.call("find_targets", {"position": "PF", "need_categories": ["3PM"], "budget_left": 40, "open_spots": 1, "limit": 3})

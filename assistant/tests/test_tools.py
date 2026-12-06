@@ -259,7 +259,7 @@ def main():
     # --- toolbox dispatch
     tb = Toolbox(Board(data, STATE))
     names = [s["name"] for s in tb.specs]
-    check(len(names) == len(set(names)) == 17, "17 tools, unique names")
+    check(len(names) == len(set(names)) == 18, "18 tools, unique names")
     check(all(s["input_schema"]["type"] == "object" for s in tb.specs), "every tool has an object schema")
     check(raises(tb.call, "drop_table", {}), "unknown tool rejected")
 

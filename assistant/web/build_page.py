@@ -14,7 +14,7 @@ def build():
     page = (HERE / "page.html").read_text()
     core = (HERE / "gm_core.js").read_text()
     assert "</script" not in core
-    (DIST / "index.html").write_text(page.replace("/*GM_CORE*/", core, 1))
+    (DIST / "index.html").write_text(page.replace("/*GM_MODE*/", "", 1).replace("/*GM_CORE*/", core, 1))
     shutil.copy(HERE / "gm_data.json", DIST / "gm_data.json")
     print("wrote", DIST / "index.html", f"({(DIST / 'index.html').stat().st_size / 1024:.0f} KB) and gm_data.json")
 

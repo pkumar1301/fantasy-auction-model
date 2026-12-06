@@ -393,6 +393,10 @@ def news_impact(board: Board, player: str, news_text: str = "", games_missed: fl
     res = {"player": p["name"], "injury": info or None, "games_missed_estimate": round(est, 1),
            "estimate_basis": basis, "minutes_change_pct": minutes_change_pct, "before": before, "after": after,
            "change_in_live_value": after["live"] - before["live"]}
+    sale = board.sold.get(p["id"])
+    if sale and sale["team"] == board.st["me"]:      # he's on my roster: show the hit to my team
+        res["my_team"] = {"roto_pts_before": round(board.me.pts["total"], 2), "roto_pts_after": round(nb.me.pts["total"], 2),
+                          "change": round(nb.me.pts["total"] - board.me.pts["total"], 2)}
     if info.get("unparsed_timeline") and games_missed is None:
         res["needs_games_missed"] = True
     hist = (info or {}).get("historical_games_missed")
@@ -401,6 +405,37 @@ def news_impact(board: Board, player: str, news_text: str = "", games_missed: fl
                              f"({hist['episodes']} past episodes). Season-long games are capped by his "
                              f"projection of {p['exp_gp']:.0f}.")
     return res
+
+
+def roster_news(board: Board, days: int = 7) -> dict:
+    """The alert check, on demand: newest headline for each player on my roster (rss_news), re-valued with
+    news_impact when it mentions an injury, timeline or role change. Mirrors assistant/web/news_live.js."""
+    players = [r[0]["name"] for r in board.me.roster]
+    if not players:
+        return {"players": [], "note": "My roster is empty, so there's no news to check."}
+    out = []
+    for name in players:
+        try:
+            n = rss_news(name, days=days)
+            top = next((x for x in n["items"] if x.get("name_in") == "headline"), None)
+            if not top:
+                out.append({"player": name, "newest_headline": None, "status": "no headline news in the window"})
+                continue
+            text = (top["title"] + ". " + (top.get("summary") or ""))[:700]
+            imp = news_impact(board, name, text)
+            flagged = imp["games_missed_estimate"] > 0 or (imp.get("my_team") or {}).get("change", 0) != 0
+            out.append({"player": name, "newest_headline": top["title"], "published": top["published"],
+                        "source": top["source"], "url": top["url"], "flagged": flagged,
+                        "games_missed_estimate": imp["games_missed_estimate"], "estimate_basis": imp["estimate_basis"],
+                        "exp_games_before": imp["before"]["exp_games"], "exp_games_after": imp["after"]["exp_games"],
+                        "value_before": imp["before"]["base"], "value_after": imp["after"]["base"],
+                        "my_team_roto_pts_change": (imp.get("my_team") or {}).get("change"),
+                        "status": "value changes if this news holds" if flagged else "no injury or timeline in the headline"})
+        except Exception as e:
+            out.append({"player": name, "error": str(e)})
+    return {"days": days, "checked": len(players), "flagged": [r["player"] for r in out if r.get("flagged")],
+            "players": out, "note": "Headlines are read automatically; an estimate from a headline alone is rough. "
+                                    "Open the link before acting."}
 
 
 TOOL_SPECS = [
@@ -425,6 +460,11 @@ TOOL_SPECS = [
                     "the feeds don't answer.",
      "input_schema": {"type": "object", "properties": {
          "query": {"type": "string"}, "days": {"type": "integer", "default": 30}}, "required": ["query"]}},
+    {"name": "roster_news",
+     "description": "Check the news for every player on my roster at once: newest headline per player, and a "
+                    "re-valuation when it mentions an injury, timeline or role change. Use for 'any news on my "
+                    "team?' or an alert check.",
+     "input_schema": {"type": "object", "properties": {"days": {"type": "integer", "default": 7}}}},
     {"name": "news_impact",
      "description": "Re-value a player after news: classifies injury text, estimates games missed (stated "
                     "timeline or historical median), optionally applies a minutes change, and returns his "

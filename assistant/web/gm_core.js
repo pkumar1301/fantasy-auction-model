@@ -630,6 +630,9 @@
       const before = snap(board, p), after = snap(nb, nb.P[p.id]);
       const res = { player: p.name, injury: Object.keys(info).length ? info : null, games_missed_estimate: pyRound(est, 1),
         estimate_basis: basis, minutes_change_pct, before, after, change_in_live_value: after.live - before.live };
+      const sale = board.sold.get(p.id);
+      if (sale && sale.team === board.st.me) res.my_team = { roto_pts_before: pyRound(board.me.pts.total, 2),
+        roto_pts_after: pyRound(nb.me.pts.total, 2), change: pyRound(nb.me.pts.total - board.me.pts.total, 2) };
       if (info.unparsed_timeline && !has(games_missed)) res.needs_games_missed = true;
       const hist = info.historical_games_missed;
       if (hist && !has(games_missed) && !has(info.stated_games) && !info.open_ended)
