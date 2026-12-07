@@ -4,7 +4,8 @@ A Claude agent on top of the Project 1 auction model. The manager asks in plain 
 calling tools that run the board's own valuation code, so every price, max bid and roto-point figure matches
 the auction board (`docs/index.html`).
 
-Two modules so far, usable with an API key (`agent.py`) or a Claude subscription (`mcp_server.py`):
+The web version (the draft room, all five league formats) is described in the [root README](../README.md#project-2-gm-assistant-draft-room)
+and below. The Python version, usable with an API key (`agent.py`) or a Claude subscription (`mcp_server.py`):
 
 * **What-if chat** (Elliot's use case 1): "I have $40 left, I'm weak in threes and only have a PF spot open.
   Who should I target?", "What if I punt FT%?", "Anunoby is at $30, keep bidding?"
@@ -223,8 +224,8 @@ also includes one made-up player to check that the agent says he isn't on the bo
 
 ## Limits (state these in the write-up)
 
-* Tested on the 2026-27 roto board (14 or 12 teams). The head-to-head boards use a different engine and
-  aren't supported yet.
+* The web app supports all five boards. The Python version (CLI, MCP server, evaluation) covers the 14-team
+  roto board only.
 * The evaluation runs one league state with one run per question, and the questions were written by the
   team, not by real managers.
 * Games-missed estimates are historical medians when no timeline is reported. The 90th percentile is shown
