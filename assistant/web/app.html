@@ -123,6 +123,7 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--ink)
       <h2 id="chatTitle">GM assistant</h2>
       <div class="controls">
         <label class="toggle" id="speakWrap" hidden><input type="checkbox" id="speak"><span>Read aloud</span></label>
+        <button class="btn" id="bFresh" type="button" title="Clear every sale on this league's board and start the auction from scratch">Fresh draft</button>
         <button class="btn" id="bSample" type="button" title="Record a sample of sales so standings and trades have something to work with">Sample draft</button>
         <button class="btn" id="bNew" type="button">New chat</button>
       </div>
@@ -217,6 +218,16 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--ink)
     $("room").dataset.view = b.dataset.view;
     document.querySelectorAll(".views button").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
   }));
+
+  // fresh draft: no sales; team names, "me" and the category settings stay
+  $("bFresh").addEventListener("click", () => {
+    if (busy) return;
+    const st = readState();
+    if (st && st.sales && st.sales.length && !confirm("Clear the " + st.sales.length + " sales on this board and start a fresh draft? (Export from the board first if you want to keep them.)")) return;
+    writeState(Object.assign({}, st || {}, { sales: [] }));
+    newChat();
+    flash("Fresh draft: no sales, every team at $" + (() => { try { return $("board").contentWindow.eval("S.budget"); } catch (e) { return 200; } })());
+  });
 
   // sample draft: two rounds of sales at the board's start prices, read from the board itself
   $("bSample").addEventListener("click", () => {
