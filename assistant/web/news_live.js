@@ -115,9 +115,22 @@ async function searchNews({ query, days = 30, max_results = 8 } = {}) {
 
 /* roster_news: the alert check, on demand. For each player on my roster, the newest headline about him in
  * the last `days` days; when it mentions an injury, timeline or role change, news_impact re-values him. */
+// tb: a roto Toolbox (gm_core) or any object with rosterNames() and newsImpact(name, text) (the head-to-head tools)
+function rosterAdapter(tb) {
+  if (tb.rosterNames && tb.newsImpact) return tb;
+  return {
+    rosterNames: () => tb.board.me.roster.map(r => r[0].name),
+    newsImpact: (name, text) => { const imp = tb.news.news_impact({ player: name, news_text: text });
+      return { games_missed_estimate: imp.games_missed_estimate, estimate_basis: imp.estimate_basis,
+        exp_games_before: imp.before.exp_games, exp_games_after: imp.after.exp_games,
+        value_before: imp.before.base, value_after: imp.after.base, my_team_roto_pts_change: (imp.my_team || {}).change ?? null,
+        _change: (imp.my_team || {}).change || 0 }; },
+  };
+}
+
 async function rosterNews(tb, { days = 7 } = {}) {
-  const me = tb.board.me;
-  const players = me.roster.map(r => r[0].name);
+  const ad = rosterAdapter(tb);
+  const players = ad.rosterNames();
   if (!players.length) return { players: [], note: "My roster is empty, so there's no news to check." };
   const results = await Promise.all(players.map(async name => {
     try {
@@ -125,13 +138,10 @@ async function rosterNews(tb, { days = 7 } = {}) {
       const top = n.items.find(x => x.name_in === "headline");
       if (!top) return { player: name, newest_headline: null, status: "no headline news in the window" };
       const text = (top.title + ". " + (top.summary || "")).slice(0, 700);
-      const imp = tb.news.news_impact({ player: name, news_text: text });
-      const flagged = imp.games_missed_estimate > 0 || ((imp.my_team || {}).change || 0) !== 0;
-      return { player: name, newest_headline: top.title, published: top.published, source: top.source, url: top.url,
-        flagged, games_missed_estimate: imp.games_missed_estimate, estimate_basis: imp.estimate_basis,
-        exp_games_before: imp.before.exp_games, exp_games_after: imp.after.exp_games,
-        value_before: imp.before.base, value_after: imp.after.base, my_team_roto_pts_change: (imp.my_team || {}).change ?? null,
-        status: flagged ? "value changes if this news holds" : "no injury or timeline in the headline" };
+      const imp = ad.newsImpact(name, text), change = imp._change; delete imp._change;
+      const flagged = imp.games_missed_estimate > 0 || change !== 0;
+      return Object.assign({ player: name, newest_headline: top.title, published: top.published, source: top.source, url: top.url, flagged },
+        imp, { status: flagged ? "value changes if this news holds" : "no injury or timeline in the headline" });
     } catch (e) { return { player: name, error: e.message }; }
   }));
   return { days, checked: players.length, flagged: results.filter(r => r.flagged).map(r => r.player), players: results,
@@ -147,4 +157,4 @@ const LIVE_TOOL_SPECS = [
     input_schema: { type: "object", properties: { days: { type: "integer", default: 7 } } } },
 ];
 
-module.exports = { parseRss, rssNews, searchNews, rosterNews, LIVE_TOOL_SPECS, unescapeXml };
+module.exports = { parseRss, rssNews, searchNews, rosterNews, rosterAdapter, LIVE_TOOL_SPECS, unescapeXml };

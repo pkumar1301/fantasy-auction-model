@@ -114,7 +114,44 @@ draft is kept in their browser and sent with each question; the server keeps not
 
 **Run it locally:** `node assistant/web/build_site.js && node assistant/web/dev_server.js`, then open
 http://localhost:3000. It reads the same `.env`. **Tests:** `node assistant/web/test_server.js` (server
-code, offline) and `python3 -m assistant.web.parity_test` (JS tools = Python tools).
+code, offline), `node assistant/web/test_formats.js` (the five leagues, head-to-head tools, board state round
+trips), `node assistant/web/board_parity_test.js` (roto tools = the boards) and
+`python3 -m assistant.web.parity_test` (JS tools = Python tools).
+
+## The draft room: all five boards with the assistant
+
+The site's home page is the draft room. The team's original auction boards (`docs/`) run unchanged in a frame on
+the left: nomination panel with live value, max bid, verdict and price ladder; the record-sale form; the KPI strip;
+the available players, teams and budgets, projected standings, sales log and category tabs; export, import and
+reset. The assistant sits on the right. A picker at the top switches the league:
+
+| League | Board | Assistant tools |
+|---|---|---|
+| Roto, 14 teams | `docs/index.html` | `gm_core.js` (parity-tested against the Python and the board) |
+| Roto, 12 teams with positions | `docs/roto12.html` | `gm_core.js` with lineup slots and the $1 minimum (8930/8930 values match the board) |
+| Head-to-head, 12 teams | `docs/h2h.html` | `h2h_tools.js` on the board's own engine |
+| Head-to-head, 14 teams | `docs/h2h14.html` | same |
+| Head-to-head, 12 teams, league 2 | `docs/h2h_league2.html` | same |
+
+The board and the assistant share one saved draft per league (the board's own browser storage key), so a sale
+recorded on the board is what the assistant sees, and a sale, punt or target change made in the chat appears on
+the board straight away (it reloads, keeping its tab and sort). **Sample draft** records two rounds at start
+prices so standings, playoff odds and trades have something to work with; export from the board first to keep a
+real draft.
+
+**Head-to-head tools** (`assistant/web/h2h_tools.js`). `board_engine.js` runs each board's own valuation code
+in a Node sandbox, so every number is the board's: live price, my max, edge, my gain (expected net category
+wins in my target categories per season, playoff weeks weighted), weekly win chance by category, playoff odds
+(the board's simulation, seeded so the same draft gives the same answer). Tools: `team_summary`,
+`find_targets` (by edge, as the board sorts; optional position, price cap, hypothetical targets),
+`player_card` (with a price ladder), `bid_check` (the board's verdict rule), `compare_players`,
+`punt_scenario`, `list_builds` (the pre-tested builds), `standings`, `find_trades` / `evaluate_trade` (my side
+judged in my target categories, theirs in all 9; budgets unchanged), `record_sale` / `undo_sale`,
+`set_category_targets`, `set_playoff_weight`, `injury_history`, `news_impact`, plus the live news tools.
+In head-to-head, trades where both sides gain are rare while I target all 9 categories; punting is what opens
+them.
+
+The earlier stand-alone assistant page (14-team roto, with its own ledger) is still at `/assistant.html`.
 
 ## Trades and roster news
 

@@ -5,7 +5,13 @@
   "outputDirectory": "public",
   "framework": null,
   "functions": {
-    "api/chat.js": { "maxDuration": 300, "includeFiles": "assistant/web/{gm_core.js,gm_data.json,news_live.js,server_agent.js,limiter.js}" },
-    "api/health.js": { "maxDuration": 60, "includeFiles": "assistant/web/{gm_core.js,gm_data.json,news_live.js,server_agent.js,limiter.js}" }
+    "api/chat.js": {
+      "maxDuration": 300,
+      "includeFiles": "{assistant/web/*.{js,json},docs/*.{html,js}}"
+    },
+    "api/health.js": {
+      "maxDuration": 60,
+      "includeFiles": "{assistant/web/*.{js,json},docs/*.{html,js}}"
+    }
   }
 }

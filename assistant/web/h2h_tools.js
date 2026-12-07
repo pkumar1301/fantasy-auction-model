@@ -23,6 +23,11 @@ const MUTATING = new Set(["record_sale", "undo_sale", "set_category_targets", "s
 class H2HTools {
   constructor(fmt, state, extra) {
     this.fmt = fmt;
+    const n = B.data(fmt).players.length, teams = B.data(fmt).settings.teams;
+    for (const sl of (state && state.sales) || []) {
+      if (!(Number.isInteger(sl.pid) && sl.pid >= 0 && sl.pid < n)) throw new Error(`a sale has an unknown player id (${JSON.stringify(sl.pid)})`);
+      if (!(Number.isInteger(sl.team) && sl.team >= 0 && sl.team < teams)) throw new Error(`a sale has an unknown team (${JSON.stringify(sl.team)})`);
+    }
     this.E = B.load(fmt, state);
     this.extra = extra;
     // name lookup and injury classification reuse gm_core (same normalisation as the roto tools)
@@ -117,10 +122,10 @@ class H2HTools {
     const cap = max_price === undefined || max_price === null ? me.maxBid : Math.min(parseInt(max_price, 10), me.maxBid);
     const posOk = p => !pos || pos === "UTIL" || pos === "ANY" || (pos === "G" ? /PG|SG/.test(p.pos) : pos === "F" ? /SF|PF/.test(p.pos) : p.pos.split(",").includes(pos));
     const cands = t.M.avail.filter(p => posOk(p) && p.live > 0 && Math.round(p.live) <= cap);
-    const rows = cands.map(p => t.row(p)).sort((a, b) => ((b.my_gain_at_live ?? -99) - (a.my_gain_at_live ?? -99)) || ((b.edge ?? -99) - (a.edge ?? -99)));
+    const rows = cands.map(p => t.row(p)).sort((a, b) => ((b.edge ?? -999) - (a.edge ?? -999)) || ((b.my_gain_at_live ?? -99) - (a.my_gain_at_live ?? -99)));
     return { scenario: { position: pos || "any", target_categories: t.targets(), budget_left: me.left, open_spots: me.open, price_cap: cap, hypothetical: t !== this },
       candidates_considered: cands.length, targets: rows.slice(0, parseInt(limit, 10)),
-      how_ranked: "by my gain at the live price (net category wins in my target categories), then by edge (my max minus live)",
+      how_ranked: "by edge (my max minus live), as the board sorts, then by my gain at the live price",
       note: rows.length ? null : `No available ${pos || ""} players with a live price of $${cap} or less.`.replace("  ", " ") };
   }
   player_card({ name, price } = {}) {
@@ -175,7 +180,8 @@ class H2HTools {
       return E.add(E.sumAgg(ros), E.filler(t.left, t.open)); };
     const aggs = teams.map(t => t.i === meI ? newAgg(t, give, get) : t.i === pI ? newAgg(t, get, give) : t.agg);
     const o = i => E.outlook(aggs[i], aggs.filter((_, k) => k !== i));
-    return { me: o(meI), them: o(pI) };
+    // my side is also judged as the board judges me: net category wins in my target categories (playoff weeks weighted)
+    return { me: o(meI), them: o(pI), myGain: E.myScore(aggs[meI]) - E.myScore(teams[meI].agg) };
   }
   tradeRow(meI, pI, give, get, res) {
     const teams = this.M.teams, cats = this.E.CATS;
@@ -184,7 +190,9 @@ class H2HTools {
       return { net_wins_before: r(t.out.reg, 1), net_wins_after: r(out.reg, 1), change: r(out.reg - t.out.reg, 1),
         weekly_win_chance_gains_pct: Object.fromEntries(d.filter(x => x[1] >= 1).sort((a, b) => b[1] - a[1]).map(([c, v]) => [c, Math.round(v)])),
         weekly_win_chance_losses_pct: Object.fromEntries(d.filter(x => x[1] <= -1).sort((a, b) => a[1] - b[1]).map(([c, v]) => [c, Math.round(v)])) }; };
-    return { partner: teams[pI].name, i_give: give.map(p => p.name), i_get: get.map(p => p.name), me: side(meI, res.me), them: side(pI, res.them) };
+    const me = side(meI, res.me);
+    me.gain_in_my_target_categories = r(res.myGain, 1);
+    return { partner: teams[pI].name, i_give: give.map(p => p.name), i_get: get.map(p => p.name), me, them: side(pI, res.them) };
   }
   find_trades({ partner = null, include_2_for_1 = false, min_gain = 1, limit = 5 } = {}) {
     const meI = this.st.me, mine = this.me.roster.map(x => x.p);
@@ -192,19 +200,25 @@ class H2HTools {
     const partners = partner !== null && partner !== undefined ? [this.teamIndex(partner)] : this.M.teams.filter(t => t.i !== meI).map(t => t.i);
     if (partners.includes(meI)) throw new Error("Pick another team as the partner.");
     const offers = mine.map(p => [p]);
-    if (include_2_for_1) mine.forEach((a, k) => mine.slice(k + 1).forEach(c => offers.push([a, c])));
+    const theirs = partners.reduce((n, pi) => n + this.M.teams[pi].roster.length, 0);
+    let narrowed = null;
+    if (include_2_for_1) {
+      if ((mine.length * (mine.length + 1) / 2) * theirs > 3000) narrowed = "2-for-1 offers skipped across the whole league (too many to check quickly): name a partner to include them.";
+      else mine.forEach((a, k) => mine.slice(k + 1).forEach(c => offers.push([a, c])));
+    }
     const rows = []; let checked = 0;
     for (const pi of partners) for (const give of offers) for (const g of this.M.teams[pi].roster.map(x => x.p)) {
       checked++;
       const res = this.tradeOut(meI, pi, give, [g]);
-      const dm = res.me.reg - this.M.teams[meI].out.reg, dt = res.them.reg - this.M.teams[pi].out.reg;
+      const dm = res.myGain, dt = res.them.reg - this.M.teams[pi].out.reg;
       if (dm >= min_gain && dt >= min_gain) rows.push([Math.min(dm, dt), dm, this.tradeRow(meI, pi, give, [g], res)]);
     }
     rows.sort((a, b) => (b[0] - a[0]) || (b[1] - a[1]));
-    return { trades_checked: checked, trades_found: rows.length, trades: rows.slice(0, limit).map(x => x[2]),
-      how_ranked: "by the smaller of the two teams' gains in expected regular-season net category wins",
-      note: rows.length ? "Season net category wins vs the field, all 9 categories. Budgets don't change; lineup slots aren't checked."
-        : `No trade found where both teams gain at least ${min_gain} net category wins. Try include_2_for_1, another partner, or a lower min_gain.` };
+    return { trades_checked: checked, trades_found: rows.length, ...(narrowed ? { narrowed } : {}), trades: rows.slice(0, limit).map(x => x[2]),
+      target_categories: this.targets(),
+      how_ranked: "by the smaller of the two gains: mine in my target categories (as the board values players for me), theirs in all 9 categories over the regular season",
+      note: rows.length ? "Net category wins per season vs the field. Budgets don't change; lineup slots aren't checked."
+        : `No trade found where both teams gain at least ${min_gain} net category wins. Try include_2_for_1 or a lower min_gain. Targeting all 9 categories makes mutual gains rare; trades usually come from sending away categories I punt.` };
   }
   evaluate_trade({ give = [], get = [], partner = null } = {}) {
     const meI = this.st.me, gv = give.map(n => this.player(n)), gt = get.map(n => this.player(n));
@@ -215,7 +229,7 @@ class H2HTools {
     const pi = [...tg][0];
     if (partner !== null && partner !== undefined && this.teamIndex(partner) !== pi) throw new Error(`Those players belong to ${this.M.teams[pi].name}.`);
     const row = this.tradeRow(meI, pi, gv, gt, this.tradeOut(meI, pi, gv, gt));
-    const dm = row.me.change, dt = row.them.change;
+    const dm = row.me.gain_in_my_target_categories, dt = row.them.change;
     row.verdict = dm > 0 && dt > 0 ? "Both teams gain: a fair pitch." : dm > 0 ? "Good for me, bad for them: expect a no."
       : dt > 0 ? "Good for them, bad for me: decline or ask for more." : "Both teams lose: skip it.";
     return row;
@@ -282,9 +296,15 @@ class H2HTools {
   }
   // used by roster_news
   rosterNames() { return this.me.roster.map(x => x.p.name); }
+  newsImpact(name, text) {
+    const imp = this.news_impact({ player: name, news_text: text });
+    return { games_missed_estimate: imp.games_missed_estimate, estimate_basis: imp.estimate_basis,
+      exp_games_before: imp.before.expected_games, exp_games_after: imp.after.expected_games,
+      my_team_net_wins_change: (imp.my_team || {}).change ?? null, _change: (imp.my_team || {}).change || 0 };
+  }
   call(name, args) {
     if (typeof this[name] !== "function" || name.startsWith("_") || ["constructor", "call", "row", "scenario", "find", "suggest", "player",
-      "cat", "teamIndex", "targets", "fitText", "fillsNeed", "verdict", "tradeOut", "tradeRow", "exportState", "rosterNames"].includes(name))
+      "cat", "teamIndex", "targets", "fitText", "fillsNeed", "verdict", "tradeOut", "tradeRow", "exportState", "rosterNames", "newsImpact"].includes(name))
       throw new Error(`Unknown tool ${name}`);
     return this[name](args || {});
   }
@@ -294,7 +314,7 @@ const CATS_DESC = "Categories: FG, FT, 3PM, PTS, REB, AST, STL, BLK, TO.";
 const TOOL_SPECS = [
   { name: "team_summary", description: "My head-to-head draft situation: budget, open spots, max single bid, roster, lineup slots still needed, target categories, weekly win chance per category, expected regular-season net category wins, playoff odds, rank.",
     input_schema: { type: "object", properties: {} } },
-  { name: "find_targets", description: "Rank available players for my team by my gain at the live price (net category wins in my target categories), then edge. Optional position (PG, SG, SF, PF, C, G, F, UTIL), price cap, and a hypothetical set of target categories. " + CATS_DESC,
+  { name: "find_targets", description: "Rank available players for my team by edge (my max minus live price), then my gain (net category wins in my target categories). Optional position (PG, SG, SF, PF, C, G, F, UTIL), price cap, and a hypothetical set of target categories. " + CATS_DESC,
     input_schema: { type: "object", properties: { position: { type: "string" }, max_price: { type: "integer" }, targets: { type: "array", items: { type: "string" } }, limit: { type: "integer", default: 8 } } } },
   { name: "player_card", description: "One player's line, games (regular season and playoffs), z-scores, live and start price, my max, my gain, edge, fit with my targets, a price ladder. Optional price to evaluate.",
     input_schema: { type: "object", properties: { name: { type: "string" }, price: { type: "integer" } }, required: ["name"] } },
@@ -308,9 +328,9 @@ const TOOL_SPECS = [
     input_schema: { type: "object", properties: { limit: { type: "integer", default: 8 } } } },
   { name: "standings", description: "Projected standings for all teams: expected net category wins, playoff odds, weekly win chance per category.",
     input_schema: { type: "object", properties: {} } },
-  { name: "find_trades", description: "Find trades between my team and another where BOTH teams gain expected regular-season net category wins. Optional partner, 2-for-1 offers, minimum gain (default 1 net win).",
+  { name: "find_trades", description: "Find trades between my team and another where BOTH teams gain: me in net category wins in my target categories, them in all 9. Optional partner, 2-for-1 offers, minimum gain (default 1 net win).",
     input_schema: { type: "object", properties: { partner: { type: "string" }, include_2_for_1: { type: "boolean" }, min_gain: { type: "number" }, limit: { type: "integer", default: 5 } } } },
-  { name: "evaluate_trade", description: "Judge one specific trade or counteroffer (I give these, I get those, all from one other team): both teams' net category wins before/after and weekly win-chance changes by category.",
+  { name: "evaluate_trade", description: "Judge one specific trade or counteroffer (I give these, I get those, all from one other team): both teams' net category wins before/after, my gain in my target categories, and weekly win-chance changes by category.",
     input_schema: { type: "object", properties: { give: { type: "array", items: { type: "string" } }, get: { type: "array", items: { type: "string" } }, partner: { type: "string" } }, required: ["give", "get"] } },
   { name: "record_sale", description: "Record that a player was sold to a team (name or index; 'me' for my team) for a price.",
     input_schema: { type: "object", properties: { player: { type: "string" }, team: { type: "string" }, price: { type: "integer" } }, required: ["player", "team", "price"] } },

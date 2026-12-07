@@ -1,0 +1,399 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Fantasy Auction Draft Room</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.1.6/purify.min.js"></script>
+<style>
+/* The draft room: the team's original auction board on the left (unchanged, in a frame), the GM assistant on
+   the right. Both read and write the same saved draft in this browser, so a sale recorded in either shows in both. */
+:root {
+  --bg: #f6f4f1; --panel: #ffffff; --ink: #1b2330; --muted: #5d6675; --line: #e2ddd6;
+  --accent: #d4621f; --accent-ink: #ffffff; --accent-soft: #fbe9dd; --good: #2f7d4f; --bad: #b23b3b; --bubble: #eef1f5;
+  --display: "Barlow Condensed", "Arial Narrow", Arial, sans-serif;
+  --body: "Inter", -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
+  color-scheme: light;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--bg); color: var(--ink); font-family: var(--body); font-size: 14.5px; line-height: 1.5; display: flex; flex-direction: column; }
+[hidden] { display: none !important; }
+button { font: inherit; cursor: pointer; }
+
+/* ---------- top bar */
+.bar { display: flex; align-items: center; gap: 14px; padding: 10px max(14px, env(safe-area-inset-right)) 10px max(14px, env(safe-area-inset-left));
+  border-bottom: 1px solid var(--line); background: var(--panel); flex-wrap: wrap; }
+.brand { display: flex; align-items: center; gap: 9px; margin-right: 6px; }
+.brand .ball { width: 13px; height: 13px; border-radius: 50%; background: var(--accent); box-shadow: inset 0 0 0 1.5px rgba(27,35,48,.35); }
+.brand h1 { margin: 0; font-family: var(--display); font-weight: 700; font-size: 24px; line-height: 1; letter-spacing: .01em; }
+.leagues { display: flex; gap: 6px; flex-wrap: wrap; }
+.leagues button { border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 8px; padding: 5px 10px; font-size: 13px; line-height: 1.2; }
+.leagues button small { color: var(--muted); font-size: 11px; display: block; }
+.leagues button:hover { border-color: var(--muted); }
+.leagues button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+.bar .spacer { flex: 1; }
+.views { display: none; gap: 4px; }
+.views button { border: 1px solid var(--line); background: var(--panel); border-radius: 8px; padding: 5px 12px; font-size: 13px; color: var(--ink); }
+.views button[aria-pressed="true"] { background: var(--ink); color: var(--panel); border-color: var(--ink); }
+.btn { border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 8px; padding: 5px 10px; font-size: 13px; }
+.btn:hover { border-color: var(--muted); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ---------- room */
+.room { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) clamp(340px, 31vw, 460px); }
+.boardwrap { min-width: 0; min-height: 0; position: relative; border-right: 1px solid var(--line); }
+.boardwrap iframe { width: 100%; height: 100%; border: 0; display: block; background: #fff; }
+.boardwrap .flash { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--panel); padding: 6px 12px;
+  border-radius: 8px; font-size: 13px; pointer-events: none; opacity: 0; transition: opacity .25s; }
+.boardwrap .flash.on { opacity: .95; }
+@media (max-width: 900px) {
+  .room { grid-template-columns: minmax(0, 1fr); }
+  .views { display: flex; }
+  .room[data-view="board"] .chat { display: none; }
+  .room[data-view="chat"] .boardwrap { display: none; }
+  .brand h1 { font-size: 20px; }
+}
+
+/* ---------- chat */
+.chat { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--panel); }
+.chat-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.chat-head h2 { margin: 0; font-family: var(--display); font-size: 18px; font-weight: 600; letter-spacing: .02em; }
+.chat-head .controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.toggle { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); }
+.toggle input { accent-color: var(--accent); }
+.log { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+.msg { max-width: 94%; min-width: 0; }
+.msg.user { align-self: flex-end; background: var(--ink); color: var(--panel); padding: 8px 12px; border-radius: 12px 12px 3px 12px; white-space: pre-wrap; }
+.msg.bot { align-self: flex-start; }
+.steps { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 5px; }
+.step { font-family: var(--mono); font-size: 11px; color: var(--muted); background: var(--bubble); border-radius: 5px; padding: 2px 7px; }
+.step.err { color: var(--bad); }
+.answer { background: var(--bubble); padding: 9px 13px; border-radius: 12px 12px 12px 3px; overflow-x: auto; }
+.answer p { margin: 0 0 8px; } .answer p:last-child { margin-bottom: 0; }
+.answer ul, .answer ol { margin: 4px 0 8px; padding-left: 20px; }
+.answer table { border-collapse: collapse; font-size: 12.5px; margin: 6px 0; font-variant-numeric: tabular-nums; }
+.answer th, .answer td { border-bottom: 1px solid var(--line); padding: 3px 7px; text-align: left; }
+.answer th { font-family: var(--display); text-transform: uppercase; letter-spacing: .05em; font-size: 11.5px; color: var(--muted); }
+.answer code { font-family: var(--mono); font-size: 12px; }
+.thinking { color: var(--muted); font-style: italic; }
+.problem { color: var(--bad); font-size: 13px; margin: 6px 0 0; }
+.changed { font-size: 12px; color: var(--good); margin-top: 5px; }
+.intro { color: var(--muted); font-size: 13.5px; display: grid; gap: 10px; }
+.intro p { margin: 0; }
+.chips { display: flex; flex-wrap: wrap; gap: 7px; }
+.chip { border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 999px; padding: 5px 11px; font-size: 12.5px; text-align: left; }
+.chip:hover { border-color: var(--accent); }
+.composer { display: flex; gap: 7px; padding: 10px; border-top: 1px solid var(--line); align-items: flex-end; padding-bottom: max(10px, env(safe-area-inset-bottom)); }
+textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 9px 11px; min-height: 42px; max-height: 150px; }
+.send { background: var(--accent); color: var(--accent-ink); border: 0; border-radius: 10px; padding: 0 15px; height: 42px; font-weight: 600; }
+.send.stop { background: var(--ink); color: var(--panel); }
+.mic { width: 42px; height: 42px; flex: none; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); display: grid; place-items: center; }
+.mic svg { width: 19px; height: 19px; }
+.mic.on { background: var(--bad); border-color: var(--bad); color: #fff; }
+@media (prefers-reduced-motion: no-preference) { .mic.on { animation: pulse 1.2s ease-in-out infinite; } @keyframes pulse { 50% { opacity: .7; } } }
+.banner { margin: 10px 14px 0; padding: 9px 11px; border-radius: 8px; background: var(--accent-soft); font-size: 13px; }
+.pw { display: flex; gap: 8px; margin-top: 8px; }
+.pw input { font: inherit; padding: 5px 9px; border: 1px solid var(--line); border-radius: 8px; flex: 1; min-width: 0; }
+</style>
+</head>
+<body>
+<header class="bar">
+  <div class="brand"><span class="ball" aria-hidden="true"></span><h1>Draft Room</h1></div>
+  <div class="leagues" role="group" aria-label="League" id="leagues"></div>
+  <span class="spacer"></span>
+  <div class="views" role="group" aria-label="View">
+    <button type="button" data-view="board" aria-pressed="true">Board</button>
+    <button type="button" data-view="chat" aria-pressed="false">Assistant</button>
+  </div>
+</header>
+
+<div class="room" id="room" data-view="board">
+  <section class="boardwrap" aria-label="Auction board">
+    <iframe id="board" title="Auction board"></iframe>
+    <div class="flash" id="flash" role="status"></div>
+  </section>
+
+  <main class="chat" aria-label="GM assistant">
+    <div class="chat-head">
+      <h2 id="chatTitle">GM assistant</h2>
+      <div class="controls">
+        <label class="toggle" id="speakWrap" hidden><input type="checkbox" id="speak"><span>Read aloud</span></label>
+        <button class="btn" id="bSample" type="button" title="Record a sample of sales so standings and trades have something to work with">Sample draft</button>
+        <button class="btn" id="bNew" type="button">New chat</button>
+      </div>
+    </div>
+    <div class="banner" id="banner" hidden></div>
+    <form class="banner" id="pwForm" hidden>
+      <label for="pw">This assistant is password-protected. Enter the password your team shared.</label>
+      <div class="pw"><input id="pw" type="password" autocomplete="current-password"><button class="btn" type="submit">Unlock</button></div>
+    </form>
+    <div class="log" id="log" aria-live="polite">
+      <div class="intro" id="intro">
+        <p id="introText"></p>
+        <div class="chips" id="chips"></div>
+      </div>
+    </div>
+    <form class="composer" id="form">
+      <label for="q" hidden>Your question</label>
+      <textarea id="q" rows="1" placeholder="Ask about a bid, a target, a punt, a trade or news"></textarea>
+      <button class="mic" id="mic" type="button" hidden aria-label="Speak your question" title="Speak your question"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+      <button class="send" id="send" type="submit">Ask</button>
+    </form>
+  </main>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  const $ = id => document.getElementById(id);
+  // the five league formats: the board page, its saved-draft key (the board's own), and the chat's family
+  const FORMATS = {
+    roto14: { html: "index.html", key: "auction-board-v1", family: "roto", label: "Roto", sub: "14 teams" },
+    roto12: { html: "roto12.html", key: "auction-board-12team-v1", family: "roto", label: "Roto", sub: "12 teams, positions" },
+    h2h12: { html: "h2h.html", key: "h2h-board-v1", family: "h2h", label: "Head-to-head", sub: "12 teams" },
+    h2h14: { html: "h2h14.html", key: "h2h-board-14team-v1", family: "h2h", label: "Head-to-head", sub: "14 teams" },
+    h2h12b: { html: "h2h_league2.html", key: "h2h-board-league2-v1", family: "h2h", label: "Head-to-head", sub: "12 teams, league 2" },
+  };
+  const UI_FIELDS = ["tab", "posFilter", "sortKey", "sortDir"];   // the board's view settings: keep the board's own
+  const EXAMPLES = {
+    roto: ["Who are my best targets at center under $30?", "Is $45 too much for Tyrese Maxey?", "What changes if I punt FT%?",
+      "Where do I stand in the projected standings?", "Find me a trade where both teams gain", "Any news on my roster?"],
+    h2h: ["Which pre-tested build should I go for?", "Is $60 too much for Victor Wembanyama?", "Best targets if I punt FT and TO?",
+      "What are my playoff odds right now?", "Find me a trade where both teams gain", "Any news on my roster?"],
+  };
+  const INTRO = {
+    roto: "Every price, max bid and roto-point number comes from the same model as the board. Ask in plain words; sales you record here appear on the board, and sales recorded on the board are what the assistant sees.",
+    h2h: "Every price, max bid, weekly win chance and playoff odd comes from the same model as the board. Ask in plain words; sales and target changes you make here appear on the board, and the board's sales are what the assistant sees.",
+  };
+  const PW_KEY = "gm-assistant-password", FMT_KEY = "gm-app-format";
+  let fmt = null, turns = [], busy = false, ctl = null, pending = null, pwMem = "";
+
+  // ------------------------------------------------------------ league + board
+  function readState() { try { return JSON.parse(localStorage.getItem(FORMATS[fmt].key)); } catch (e) { return null; } }
+  function writeState(st) {
+    const old = readState() || {};
+    const merged = Object.assign({}, st);
+    for (const k of UI_FIELDS) if (old[k] !== undefined) merged[k] = old[k];
+    try { localStorage.setItem(FORMATS[fmt].key, JSON.stringify(merged)); } catch (e) { showBanner("This browser won't save the draft (storage is off), so changes from the chat can't reach the board."); return; }
+    reloadBoard();
+  }
+  function reloadBoard() {
+    const f = $("board"), y = (() => { try { return f.contentWindow.scrollY; } catch (e) { return 0; } })();
+    f.addEventListener("load", function once() { f.removeEventListener("load", once); try { f.contentWindow.scrollTo(0, y); } catch (e) {} }, { once: true });
+    try { f.contentWindow.location.reload(); } catch (e) { f.src = f.src; }
+  }
+  function flash(t) { const el = $("flash"); el.textContent = t; el.classList.add("on"); clearTimeout(flash.t); flash.t = setTimeout(() => el.classList.remove("on"), 2600); }
+  function setFormat(f, { keepChat = false } = {}) {
+    if (!FORMATS[f]) f = "roto14";
+    const changed = f !== fmt;
+    fmt = f;
+    try { localStorage.setItem(FMT_KEY, f); } catch (e) {}
+    if (location.hash !== "#" + f) history.replaceState(null, "", "#" + f);
+    document.querySelectorAll("#leagues button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.f === f)));
+    const want = "boards/" + FORMATS[f].html;
+    if (!$("board").getAttribute("src") || !$("board").getAttribute("src").endsWith(FORMATS[f].html)) $("board").src = want;
+    $("chatTitle").textContent = "GM assistant · " + FORMATS[f].label + ", " + FORMATS[f].sub;
+    if (changed && !keepChat) newChat();
+  }
+  // the boards link to each other: follow along if the manager navigates inside the frame
+  $("board").addEventListener("load", () => {
+    let path = ""; try { path = $("board").contentWindow.location.pathname; } catch (e) { return; }
+    const file = path.split("/").pop() || "index.html";
+    const f = Object.keys(FORMATS).find(k => FORMATS[k].html === file);
+    if (f && f !== fmt) setFormat(f);
+  });
+  for (const [k, v] of Object.entries(FORMATS)) {
+    const b = document.createElement("button"); b.type = "button"; b.dataset.f = k; b.setAttribute("aria-pressed", "false");
+    b.innerHTML = v.label + "<small>" + v.sub + "</small>";
+    b.addEventListener("click", () => { if (!busy) setFormat(k); });
+    $("leagues").appendChild(b);
+  }
+  document.querySelectorAll(".views button").forEach(b => b.addEventListener("click", () => {
+    $("room").dataset.view = b.dataset.view;
+    document.querySelectorAll(".views button").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+  }));
+
+  // sample draft: two rounds of sales at the board's start prices, read from the board itself
+  $("bSample").addEventListener("click", () => {
+    if (busy) return;
+    let P, S;
+    try { const w = $("board").contentWindow; P = w.eval("P"); S = w.eval("S"); } catch (e) { showBanner("The board hasn't loaded yet. Try again in a moment."); return; }
+    const st = readState();
+    if (st && st.sales && st.sales.length && !confirm("Replace the " + st.sales.length + " sales on this board with a sample draft? (Export from the board first if you want to keep them.)")) return;
+    const price = p => Math.max(1, Math.round(p.base_price !== undefined ? p.base_price : p.base));
+    const pool = P.filter(p => price(p) > 1).sort((a, b) => price(b) - price(a)).slice(0, S.teams * 2);
+    const sales = pool.map((p, i) => { const round = Math.floor(i / S.teams), k = i % S.teams;
+      return { pid: p.id, team: round % 2 ? S.teams - 1 - k : k, price: price(p) }; });   // snake order
+    const base = st || {};
+    writeState(Object.assign({}, base, { teams: base.teams || Array.from({ length: S.teams }, (_, i) => ({ name: i === 0 ? "My team" : "Team " + (i + 1) })),
+      me: base.me || 0, sales }));
+    newChat();
+    flash("Sample draft loaded: " + sales.length + " sales, two per team");
+  });
+
+  // ------------------------------------------------------------ chat
+  function addUser(text) { const d = document.createElement("div"); d.className = "msg user"; d.textContent = text; $("log").appendChild(d); scroll(); return d; }
+  function addBot() {
+    const d = document.createElement("div"); d.className = "msg bot";
+    const steps = document.createElement("div"); steps.className = "steps";
+    const ans = document.createElement("div"); ans.className = "answer";
+    const t = document.createElement("span"); t.className = "thinking"; t.textContent = "Thinking...";
+    ans.appendChild(t); d.append(steps, ans); $("log").appendChild(d); scroll();
+    return { steps, ans, el: d };
+  }
+  function scroll() { const l = $("log"); l.scrollTop = l.scrollHeight; }
+  const esc = t => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  const inline = t => esc(t).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>").replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>").replace(/`([^`]+)`/g, "<code>$1</code>");
+  function miniMarkdown(text) {
+    const lines = text.split("\n"), out = [];
+    for (let i = 0; i < lines.length;) {
+      const l = lines[i];
+      if (/^\s*\|.*\|\s*$/.test(l) && i + 1 < lines.length && /^\s*\|[\s:|-]+\|\s*$/.test(lines[i + 1])) {
+        const cells = r => r.trim().replace(/^\||\|$/g, "").split("|").map(c => inline(c.trim()));
+        let h = "<table><thead><tr>" + cells(l).map(c => "<th>" + c + "</th>").join("") + "</tr></thead><tbody>";
+        i += 2;
+        while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) { h += "<tr>" + cells(lines[i]).map(c => "<td>" + c + "</td>").join("") + "</tr>"; i++; }
+        out.push(h + "</tbody></table>"); continue;
+      }
+      if (/^\s*([-*]|\d+\.)\s+/.test(l)) {
+        const ordered = /^\s*\d+\./.test(l); let h = ordered ? "<ol>" : "<ul>";
+        while (i < lines.length && /^\s*([-*]|\d+\.)\s+/.test(lines[i])) { h += "<li>" + inline(lines[i].replace(/^\s*([-*]|\d+\.)\s+/, "")) + "</li>"; i++; }
+        out.push(h + (ordered ? "</ol>" : "</ul>")); continue;
+      }
+      if (/^#{1,6}\s/.test(l)) { out.push("<p><strong>" + inline(l.replace(/^#+\s*/, "")) + "</strong></p>"); i++; continue; }
+      if (!l.trim()) { i++; continue; }
+      const para = [];
+      while (i < lines.length && lines[i].trim() && !/^\s*\|/.test(lines[i]) && !/^\s*([-*]|\d+\.)\s+/.test(lines[i]) && !/^#{1,6}\s/.test(lines[i])) { para.push(inline(lines[i])); i++; }
+      out.push("<p>" + para.join("<br>") + "</p>");
+    }
+    return out.join("");
+  }
+  function renderMarkdown(el, text) {
+    if (!(window.marked && window.DOMPurify)) { el.innerHTML = miniMarkdown(text); return; }
+    el.innerHTML = DOMPurify.sanitize(marked.parse(text, { gfm: true, breaks: false }));
+    el.querySelectorAll("a").forEach(a => { if (!/^https:\/\//.test(a.getAttribute("href") || "")) a.removeAttribute("href"); else { a.target = "_blank"; a.rel = "noopener"; } });
+  }
+  function describeStep(name, input) {
+    const bits = [];
+    for (const [k, v] of Object.entries(input || {})) {
+      if (v === null || v === undefined || v === "" || v === false) continue;
+      if (v === true) { bits.push(k.replace(/_/g, " ")); continue; }
+      bits.push(Array.isArray(v) ? v.join("+") : typeof v === "object" ? Object.entries(v).map(e => e.join("=")).join(",") : String(v));
+    }
+    const s = name.replace(/_/g, " ") + (bits.length ? ": " + bits.join(", ") : "");
+    return s.length > 64 ? s.slice(0, 63) + "…" : s;
+  }
+  function getPw() { try { return localStorage.getItem(PW_KEY) || ""; } catch (e) { return pwMem; } }
+  function setPw(v) { pwMem = v; try { localStorage.setItem(PW_KEY, v); } catch (e) {} }
+
+  async function ask(q) {
+    if (busy || !q.trim()) return;
+    $("intro").hidden = true; $("banner").hidden = true;
+    busy = true; setSend(true);
+    const askedFor = fmt;
+    const userEl = addUser(q), ui = addBot(), t0 = Date.now();
+    const tick = setInterval(() => { const t = ui.ans.querySelector(".thinking"); if (t) t.textContent = "Thinking... " + Math.round((Date.now() - t0) / 1000) + "s"; }, 1000);
+    ctl = new AbortController();
+    try {
+      const r = await fetch("/api/chat", { method: "POST", headers: { "content-type": "application/json" }, signal: ctl.signal,
+        body: JSON.stringify({ password: getPw(), format: askedFor, state: readState(), history: turns, question: q }) });
+      let j = null; try { j = await r.json(); } catch (e) {}
+      if (r.status === 401) { userEl.remove(); ui.el.remove(); pending = q; $("pwForm").hidden = false; $("pw").focus(); return; }
+      if (!r.ok || !j) throw new Error((j && j.error) || ("The server returned " + r.status + ". Try again."));
+      for (const c of j.tool_calls || []) {
+        const chip = document.createElement("span"); chip.className = "step" + (c.error ? " err" : ""); chip.textContent = describeStep(c.tool, c.input); ui.steps.appendChild(chip);
+      }
+      renderMarkdown(ui.ans, j.answer);
+      turns.push({ role: "user", content: q }, { role: "assistant", content: j.answer });
+      if (turns.length > 16) turns = turns.slice(-16);
+      if (j.state_changed && j.state && askedFor === fmt) {
+        writeState(j.state);
+        const n = document.createElement("div"); n.className = "changed"; n.textContent = "Board updated."; ui.el.appendChild(n);
+        flash("Board updated from the chat");
+      }
+      speakAnswer(j.answer);
+    } catch (e) {
+      ui.ans.textContent = "";
+      const p = document.createElement("p"); p.className = "problem";
+      p.textContent = e.name === "AbortError" ? "Stopped." : (e.message || "The connection dropped. Try again.");
+      ui.ans.appendChild(p);
+    } finally { clearInterval(tick); busy = false; ctl = null; setSend(false); scroll(); }
+  }
+  function setSend(on) { const b = $("send"); b.textContent = on ? "Stop" : "Ask"; b.classList.toggle("stop", on); }
+  function showBanner(t) { const b = $("banner"); b.textContent = t; b.hidden = false; }
+  function newChat() {
+    turns = []; [...$("log").querySelectorAll(".msg")].forEach(m => m.remove()); $("intro").hidden = false;
+    const fam = FORMATS[fmt].family;
+    $("introText").textContent = INTRO[fam];
+    $("chips").textContent = "";
+    for (const ex of EXAMPLES[fam]) {
+      const b = document.createElement("button"); b.type = "button"; b.className = "chip"; b.textContent = ex;
+      b.addEventListener("click", () => ask(ex)); $("chips").appendChild(b);
+    }
+  }
+
+  // ------------------------------------------------------------ voice (browser speech)
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let rec = null, listening = false;
+  function plainForSpeech(md) {
+    const firstPart = md.split(/\n\s*\n/).filter(x => x.trim() && !/^\s*\|/.test(x)).slice(0, 2).join(" ");
+    return firstPart.replace(/[*_`#>|]/g, "").replace(/\$(\d)/g, "$1 dollars ").replace(/\s+/g, " ").trim().slice(0, 450);
+  }
+  function speakAnswer(md) {
+    if (!$("speak").checked || !("speechSynthesis" in window)) return;
+    try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(plainForSpeech(md)); u.rate = 1.05; speechSynthesis.speak(u); } catch (e) {}
+  }
+  if ("speechSynthesis" in window) $("speakWrap").hidden = false;
+  if (SR) {
+    $("mic").hidden = false;
+    $("mic").addEventListener("click", () => {
+      if (busy) return;
+      if (listening && rec) { rec.stop(); return; }
+      rec = new SR(); rec.lang = "en-US"; rec.interimResults = true; rec.continuous = false;
+      let finalText = "";
+      rec.onresult = ev => {
+        let interim = "";
+        for (let i = ev.resultIndex; i < ev.results.length; i++) {
+          if (ev.results[i].isFinal) finalText += ev.results[i][0].transcript; else interim += ev.results[i][0].transcript;
+        }
+        $("q").value = (finalText + interim).trim(); autosize();
+      };
+      rec.onerror = ev => { if (ev.error === "not-allowed" || ev.error === "service-not-allowed") showBanner("The browser blocked the microphone. Allow it in the address bar, or type instead."); };
+      rec.onend = () => {
+        listening = false; $("mic").classList.remove("on"); $("mic").setAttribute("aria-label", "Speak your question");
+        const q = $("q").value.trim();
+        if (finalText.trim() && q) { $("q").value = ""; autosize(); $("speak").checked = true; ask(q); }
+      };
+      try { if ("speechSynthesis" in window) speechSynthesis.cancel(); rec.start(); listening = true; $("mic").classList.add("on"); $("mic").setAttribute("aria-label", "Stop listening"); }
+      catch (e) { showBanner("Couldn't start the microphone. Type instead."); }
+    });
+  }
+
+  // ------------------------------------------------------------ wiring
+  $("form").addEventListener("submit", e => {
+    e.preventDefault();
+    if (busy) { ctl && ctl.abort(); return; }
+    const q = $("q").value; $("q").value = ""; autosize(); ask(q);
+  });
+  $("q").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("form").requestSubmit(); } });
+  const autosize = () => { const t = $("q"); t.style.height = "auto"; t.style.height = Math.min(150, t.scrollHeight) + "px"; };
+  $("q").addEventListener("input", autosize);
+  $("pwForm").addEventListener("submit", e => {
+    e.preventDefault(); setPw($("pw").value); $("pw").value = ""; $("pwForm").hidden = true;
+    if (pending) { const q = pending; pending = null; ask(q); }
+  });
+  $("bNew").addEventListener("click", () => { if (!busy) newChat(); });
+  window.addEventListener("hashchange", () => { const f = location.hash.slice(1); if (FORMATS[f] && !busy) setFormat(f); });
+
+  let start = location.hash.slice(1);
+  if (!FORMATS[start]) { try { start = localStorage.getItem(FMT_KEY); } catch (e) {} }
+  setFormat(FORMATS[start] ? start : "roto14");
+})();
+</script>
+</body>
+</html>
