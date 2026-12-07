@@ -87,13 +87,29 @@
   }
 
   const deepCopy = o => JSON.parse(JSON.stringify(o));
+  // lineup slots of the 12-team roto board (docs/roto12.html): max matching, most restrictive slots first
+  const SLOTS = ["PG", "SG", "G", "SF", "PF", "F", "C", "C", "UTIL", "UTIL", "BN", "BN"];
+  const ELIG = { PG: ["PG"], SG: ["SG"], G: ["PG", "SG"], SF: ["SF"], PF: ["PF"], F: ["SF", "PF"], C: ["C"] };
+  const fitsSlot = (p, slot) => !ELIG[slot] || p.pos.split(",").some(x => ELIG[slot].includes(x));
+  const rankSlot = s => ["PG", "SG", "SF", "PF", "C"].includes(s) ? 0 : ELIG[s] ? 1 : s === "UTIL" ? 2 : 3;
+  function lineup(ps) {
+    const order = SLOTS.map((s, i) => i).sort((a, b) => rankSlot(SLOTS[a]) - rankSlot(SLOTS[b]));
+    const owner = new Array(ps.length).fill(-1), filled = new Array(SLOTS.length).fill(-1);
+    const tryS = (si, seen) => { for (let j = 0; j < ps.length; j++) { if (seen[j] || !fitsSlot(ps[j], SLOTS[si])) continue; seen[j] = true;
+      if (owner[j] < 0 || tryS(owner[j], seen)) { owner[j] = si; filled[si] = j; return true; } } return false; };
+    order.forEach(si => tryS(si, new Array(ps.length).fill(false)));
+    return { missing: SLOTS.filter((s, i) => filled[i] < 0 && ELIG[s]) };
+  }
   const pyStr = v => (typeof v === "number" ? String(v) : String(v));
   const fmtList = a => "[" + a.map(x => "'" + x + "'").join(", ") + "]";
 
   // ---------------------------------------------------------------- the board (engine.py)
   class Board {
-    constructor(data, state) {
+    constructor(data, state, opts = {}) {
       this.data = data;
+      // positions variant = the 12-team roto board (docs/roto12.html): lineup slots, $1 minimum per open spot
+      this.positions = !!(opts.positions || data.positions);
+      this.opts = opts;
       this.S = data.settings;
       this.L = data.league;
       this.cats = this.S.cats;
@@ -161,18 +177,25 @@
         if (meOverride.left !== undefined && meOverride.left !== null) me.left = parseInt(meOverride.left, 10);
         if (meOverride.open !== undefined && meOverride.open !== null) me.open = parseInt(meOverride.open, 10);
       }
-      for (const t of teams) t.max_bid = t.open > 0 ? t.left - (t.open - 1) : 0;
+      for (const t of teams) {
+        t.max_bid = t.open > 0 ? t.left - (t.open - 1) : 0;
+        if (this.positions) t.need = lineup(t.roster.map(r => r[0])).missing;
+      }
       const money = teams.filter(t => t.open > 0).reduce((s, t) => s + t.left, 0);
       const slots = teams.reduce((s, t) => s + t.open, 0);
       const ranked = [...avail].sort((a, b) => b.vw - a.vw);
       const top = ranked.slice(0, slots);
       const V = top.reduce((s, p) => s + Math.max(p.vw, 0), 0);
       for (const p of P) p.live = 0;
-      for (const p of top) p.live = V > 0 ? Math.max(p.vw, 0) / V * money : 0;
+      if (this.positions) {
+        const extra = Math.max(money - top.length, 0);
+        for (const p of top) p.live = 1 + (V > 0 ? Math.max(p.vw, 0) / V * extra : 0);
+      } else for (const p of top) p.live = V > 0 ? Math.max(p.vw, 0) / V * money : 0;
       const topAll = [...P].sort((a, b) => b.vw - a.vw).slice(0, nPool);
       const V0 = topAll.reduce((s, p) => s + Math.max(p.vw, 0), 0);
       for (const p of P) p.base = 0;
-      for (const p of topAll) p.base = Math.max(p.vw, 0) / V0 * S.budget * S.teams;
+      if (this.positions) for (const p of topAll) p.base = 1 + Math.max(p.vw, 0) / V0 * (S.budget * S.teams - nPool);
+      else for (const p of topAll) p.base = Math.max(p.vw, 0) / V0 * S.budget * S.teams;
       this.sigma = {};
       for (const c of cats) this.sigma[c] = 0.5 * L.team_sigma[c];
       Object.assign(this, { avail, ranked, teams, money, slots, sold });
@@ -182,7 +205,8 @@
       for (const t of teams) { t.fill = this.fillerFor(t.left, t.open); t.tot = this.teamTotals(t.roster.map(r => r[0]), t.fill); }
       for (const t of teams) t.pts = this.rotoPoints(t.tot, teams.filter(o => o !== t).map(o => o.tot));
       this.rankPoints(teams);
-      for (const p of P) { delete p.dme; delete p.mymax; }
+      for (const p of P) { delete p.dme; delete p.mymax; delete p.fits; }
+      if (this.positions) { const me = teams[this.st.me]; for (const p of avail) p.fits = me.open > 0 && lineup([...me.roster.map(r => r[0]), p]).missing.length <= me.open - 1; }
       return this;
     }
     get me() { return this.teams[this.st.me]; }
@@ -241,6 +265,7 @@
     deltaMe(p, price) {
       const me = this.me;
       if (me.open <= 0 || price > me.max_bid) return null;
+      if (this.positions && p.fits === false) return null;
       this._excl = p;
       const fill = this.fillerFor(me.left - price, me.open - 1);
       this._excl = null;
@@ -250,6 +275,7 @@
     maxBid(p) {
       const me = this.me;
       if (me.open <= 0) return 0;
+      if (this.positions && p.fits === false) return 0;
       let lo = 1, hi = me.max_bid;
       const d1 = this.deltaMe(p, 1);
       if (hi < 1 || (d1 !== null ? d1 : -1) <= 0) return 0;
@@ -263,7 +289,7 @@
       return Math.floor(lo);
     }
     mymax(p) { if (!("mymax" in p)) p.mymax = this.maxBid(p); return p.mymax; }
-    dme(p) { if (!("dme" in p)) p.dme = this.deltaMe(p, p.live); return p.dme; }
+    dme(p) { if (!("dme" in p)) p.dme = this.deltaMe(p, this.positions ? Math.max(1, Math.round(p.live)) : p.live); return p.dme; }
 
     recordSale(player, team, price) {
       const p = this.find(player);
@@ -318,7 +344,7 @@
       const st = this.b.exportState();
       for (const c of punt_categories || []) st.weights[this._cat(c)] = 0;
       for (const [c, v] of Object.entries(weights || {})) st.weights[this._cat(c)] = Number(v);
-      const b = new Board(this.b.data, st);
+      const b = new Board(this.b.data, st, this.b.opts);
       if (has(budget_left) || has(open_spots)) b.rebuild({ left: budget_left, open: open_spots });
       return b;
     }
@@ -343,6 +369,7 @@
       const out = { team: me.name, spent: me.spent, budget_left: me.left, open_spots: me.open, max_single_bid: me.max_bid,
         roster: me.roster.map(r => ({ name: r[0].name, pos: r[0].pos, price: r[1] })),
         positions_not_covered: POSITIONS.filter(x => !have.has(x)),
+        ...(b.positions ? { lineup_slots_still_needed: me.need } : {}),
         expected_roto_points_by_category: byCat, expected_roto_points_total: _r(me.pts.total, 1),
         max_points: active.length * b.S.teams,
         projected_rank: 1 + b.teams.filter(t => t.rp.total > me.rp.total).length,
@@ -358,9 +385,13 @@
       if (me.open <= 0) return { error: "No open roster spots in this scenario." };
       const need = (need_categories || []).map(c => this._cat(c));
       const pos = position ? String(position).toUpperCase().trim() : null;
-      if (pos && ![...POSITIONS, "UTIL", "ANY"].includes(pos)) throw new Error(`Position must be one of ${fmtList(POSITIONS)} (or UTIL/ANY).`);
+      if (pos && b.positions && ![...POSITIONS, "G", "F", "UTIL", "ANY"].includes(pos)) throw new Error(`Position must be one of ${fmtList(POSITIONS)} (or G, F, UTIL/ANY).`);
+      if (pos && !b.positions && ![...POSITIONS, "UTIL", "ANY"].includes(pos)) throw new Error(`Position must be one of ${fmtList(POSITIONS)} (or UTIL/ANY).`);
       const cap = (max_price === undefined || max_price === null) ? me.max_bid : Math.min(parseInt(max_price, 10), me.max_bid);
-      let cands = b.avail.filter(p => !pos || pos === "UTIL" || pos === "ANY" || positionsOf(p).includes(pos));
+      const posOk = p => !pos || pos === "UTIL" || pos === "ANY" || (pos === "G" ? positionsOf(p).some(x => x === "PG" || x === "SG")
+        : pos === "F" ? positionsOf(p).some(x => x === "SF" || x === "PF") : positionsOf(p).includes(pos));
+      let cands = b.avail.filter(posOk);
+      if (b.positions) cands = cands.filter(p => p.fits !== false);
       cands = cands.filter(p => 0 < p.live && pyRound(p.live) <= cap);
       let rows = cands.map(p => {
         const row = this._row(b, p);
@@ -596,9 +627,9 @@
       if (!h) return { player, entries: [], note: "No official injury-report entries found." };
       return Object.assign({ player }, h);
     }
-    news_impact({ player, news_text = "", games_missed = null, minutes_change_pct = null } = {}) {
-      const board = this.b, p = board.find(player);
-      if (!p) return { error: `No player '${player}' on the board. Closest: ${fmtList(board.suggest(player))}` };
+    /* Games missed from news text: stated timeline, else the historical median (90th percentile when open-ended),
+       else the fallbacks. Shared by the roto and head-to-head tools. */
+    estimate({ news_text = "", games_missed = null } = {}) {
       const info = news_text ? this.classify_injury(news_text) : {};
       const report = this.web ? "ask the manager for the official injury reason (from the NBA injury report) and pass it as news_text"
         : "check latest_injury_report and pass the official reason as news_text";
@@ -616,12 +647,19 @@
         ? "ruled out, no injury or timeline in the text: counted as 1 game. For a fuller estimate, " + report
         : "ruled out, no injury or timeline in the text: counted as 1 game. Check latest_injury_report for the official reason and pass it as news_text for a fuller estimate"; }
       else { est = 0.0; basis = "no injury or timeline found in this text. That's not the same as no impact: " + report; }
+      return { info, est, basis };
+    }
+    news_impact({ player, news_text = "", games_missed = null, minutes_change_pct = null } = {}) {
+      const board = this.b, p = board.find(player);
+      if (!p) return { error: `No player '${player}' on the board. Closest: ${fmtList(board.suggest(player))}` };
+      const { info, est, basis } = this.estimate({ news_text, games_missed });
+      const has = v => v !== undefined && v !== null;
       const newGp = Math.max(0.0, p.exp_gp - est);
       const data = Object.assign({}, board.data, { players: board.data.players.map(x => Object.assign({}, x)) });
       const q = data.players[p.id];
       q.exp_gp = newGp;
       if (minutes_change_pct) rescale(q, data.league, 1 + minutes_change_pct / 100);
-      const nb = new Board(data, board.exportState());
+      const nb = new Board(data, board.exportState(), board.opts);
       const snap = (b, x) => {
         const out = { exp_games: pyRound(x.exp_gp, 1), base: pyRound(x.base), live: pyRound(x.live), z_per_game: pyRound(x.zw, 2) };
         if (!b.sold.has(x.id) && b.me.open > 0) { out.my_max = b.mymax(x); const d = b.dme(x); out.my_pts_at_live = d === null ? null : pyRound(d, 2); }
