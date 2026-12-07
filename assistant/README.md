@@ -96,9 +96,16 @@ answer that needs several tool calls.
    | `ANTHROPIC_MODEL` | optional, defaults to `claude-sonnet-5` on Parley |
    | `TAVILY_API_KEY` / `BRAVE_API_KEY` / `EXA_API_KEY` | optional, for `search_news` |
 
-3. **Deploy**, then open `https://<your-project>.vercel.app/api/health?password=<APP_PASSWORD>`. You want
+3. **Usage limits** (recommended without a password): in the Vercel project, **Storage → Create Database →
+   Upstash for Redis** (free), connected to this project. That adds `UPSTASH_REDIS_REST_URL` and
+   `UPSTASH_REDIS_REST_TOKEN` (or `KV_REST_API_URL` / `KV_REST_API_TOKEN`); redeploy. Limits default to 20
+   questions per visitor per hour and 200 a day for the whole site; change them with `RATE_LIMIT_PER_HOUR`
+   and `DAILY_LIMIT` (0 turns a limit off). Visitors are counted by a salted hash of their IP address, never the
+   address itself. Without Redis the limits still apply, but each server copy counts separately.
+4. **Deploy**, then open `https://<your-project>.vercel.app/api/health?password=<APP_PASSWORD>`. You want
    `"ok": true` and `"tool_use_works": true`. If not, the `problem` field says what to fix (key, model name).
-4. Share `https://<your-project>.vercel.app` and the password. Each push to `main` redeploys.
+5. Share `https://<your-project>.vercel.app` (and the password, if you set one). Each push to `main` redeploys.
+   `/api/health` also shows the limits and today's question count.
 
 What the web version adds over the published Claude page: live news (`rss_news`, `search_news`,
 `roster_news`), voice (mic button and "read answers aloud", using the browser's built-in speech

@@ -2,6 +2,7 @@
 "use strict";
 const crypto = require("crypto");
 const { answer, ApiError } = require("../assistant/web/server_agent.js");
+const limiter = require("../assistant/web/limiter.js");
 
 function passwordOk(given) {
   const want = process.env.APP_PASSWORD;
@@ -17,6 +18,9 @@ module.exports = async (req, res) => {
   if (typeof body === "string") { try { body = JSON.parse(body); } catch (e) { body = null; } }
   if (!body || typeof body !== "object") { res.status(400).json({ error: "Send JSON." }); return; }
   if (!passwordOk(body.password)) { res.status(401).json({ error: "Wrong password." }); return; }
+  if (typeof body.question !== "string" || !body.question.trim()) { res.status(400).json({ error: "Ask a question." }); return; }
+  const lim = await limiter.take(req);
+  if (!lim.allowed) { res.status(429).json({ error: lim.message }); return; }
   try {
     res.status(200).json(await answer(body));
   } catch (e) {

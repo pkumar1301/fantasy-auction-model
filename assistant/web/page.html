@@ -86,6 +86,13 @@ button { font: inherit; cursor: pointer; }
 .toggle { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
 .toggle input { accent-color: var(--accent); }
 .note { font-size: 12px; color: var(--muted); }
+.seg { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.seg button { border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 8px; padding: 7px 6px; font-size: 13px; line-height: 1.25; text-align: center; }
+.seg button small { display: block; color: var(--muted); font-size: 11px; }
+.seg button:hover { border-color: var(--muted); }
+.seg button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+.seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.draft-note { min-height: 1.4em; margin: 8px 0 0; font-size: 12.5px; color: var(--good); }
 .example-tag { display: inline-block; font-size: 11px; font-family: var(--mono); background: var(--accent-soft); color: var(--ink); border-radius: 4px; padding: 1px 6px; margin-left: 6px; vertical-align: middle; }
 
 /* ---------- conversation (right) */
@@ -156,10 +163,12 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--ink)
     <section class="card" aria-labelledby="l-board">
       <p class="label" id="l-board">Draft board</p>
       <p class="note" id="salesNote" style="margin:0 0 10px"></p>
-      <div class="controls">
-        <button class="btn" id="bSample" type="button">Load sample draft</button>
-        <button class="btn" id="bEmpty" type="button">Start empty draft</button>
+      <div class="seg" role="group" aria-label="Start from">
+        <button type="button" data-draft="empty" aria-pressed="false">Empty<small>fresh draft</small></button>
+        <button type="button" data-draft="early" aria-pressed="false">Early draft<small>14 sales</small></button>
+        <button type="button" data-draft="late" aria-pressed="false">Late draft<small>28 sales</small></button>
       </div>
+      <p class="draft-note" id="draftNote" aria-live="polite"></p>
       <p class="note" style="margin:10px 0 0">Sales you record in the chat are saved in this browser only.</p>
     </section>
   </aside>
@@ -205,7 +214,14 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--ink)
   const SAMPLE_SALES = [["Nikola Jokic",1,98],["Shai Gilgeous-Alexander",2,90],["Victor Wembanyama",3,85],["Luka Doncic",4,80],
     ["Tyrese Maxey",0,62],["Anthony Edwards",5,60],["Donovan Mitchell",6,55],["Scottie Barnes",7,52],["Kawhi Leonard",8,40],
     ["Jamal Murray",0,48],["Jalen Johnson",9,47],["Karl-Anthony Towns",10,45],["Cooper Flagg",11,41],["Chet Holmgren",12,44]];
-  const sampleState = () => ({ me: 0, sales: SAMPLE_SALES.map(([player, team, price]) => ({ player, team, price })) });
+  const LATE_EXTRA = [["Jayson Tatum", 0, 38], ["Zion Williamson", 1, 12], ["Alexandre Sarr", 2, 13], ["Dyson Daniels", 3, 20], ["Trey Murphy III", 4, 45], ["OG Anunoby", 5, 28], ["Jalen Duren", 6, 25], ["Naz Reid", 7, 15], ["Desmond Bane", 8, 30], ["Ausar Thompson", 9, 9], ["Brandon Miller", 10, 21], ["Kevin Durant", 11, 35], ["Pascal Siakam", 12, 22], ["Evan Mobley", 13, 40]];
+  const toSales = list => list.map(([player, team, price]) => ({ player, team, price }));
+  const DRAFTS = {
+    empty: { state: () => ({ me: 0, sales: [] }), note: "Started an empty draft: $200 and 10 open spots for every team.", tag: null },
+    early: { state: () => ({ me: 0, sales: toSales(SAMPLE_SALES) }), note: "Loaded the early sample draft: 14 sales, your team has Maxey and Murray.", tag: "early sample draft" },
+    late: { state: () => ({ me: 0, sales: toSales(SAMPLE_SALES.concat(LATE_EXTRA)) }), note: "Loaded the late sample draft: 28 sales, every team has 2-3 players (good for trades).", tag: "late sample draft" },
+  };
+  const sampleState = DRAFTS.early.state;
   const EXAMPLES = [
     "What's my situation?",
     "Who should I target if I have $40 left, I'm weak in 3-pointers and only have a PF spot open?",
@@ -221,7 +237,7 @@ textarea { flex: 1; min-width: 0; resize: none; font: inherit; color: var(--ink)
   else EXAMPLES.splice(4, 0, "Find me a trade where both teams gain.");
 
   let data = null, board = null, tb = null, sample = null, toolsOK = false;
-  let turns = [], busy = false, ctl = null, isSample = true;
+  let turns = [], busy = false, ctl = null, draftKind = "early";
 
   function rules() {
     const S = board.S;
@@ -241,11 +257,11 @@ Rules:
 
   // ------------------------------------------------------------ board + ledger
   function loadSaved() { try { const s = localStorage.getItem(SAVE_KEY); return s ? JSON.parse(s) : null; } catch (e) { return null; } }
-  function save() { try { localStorage.setItem(SAVE_KEY, JSON.stringify({ state: board.exportState(), isSample })); } catch (e) {} }
-  function setBoard(state, sampleFlag) {
+  function save() { try { localStorage.setItem(SAVE_KEY, JSON.stringify({ state: board.exportState(), draft: draftKind })); } catch (e) {} }
+  function setBoard(state, kind) {   // kind: "empty" | "early" | "late" | "custom"
     board = new GMCore.Board(data.board, state);
     tb = new GMCore.Toolbox(board, data.extra, { web: true });
-    isSample = sampleFlag;
+    draftKind = kind;
     renderLedger(); save();
   }
   const ordinal = n => { const s = ["th", "st", "nd", "rd"], v = n % 100; return n + (s[(v - 20) % 10] || s[v] || s[0]); };
@@ -256,7 +272,9 @@ Rules:
     $("mMax").textContent = "$" + s.max_single_bid;
     $("mPts").textContent = s.expected_roto_points_total + " / " + s.max_points + " pts";
     $("mRank").textContent = s.sales_recorded ? "projected " + ordinal(s.projected_rank) + " of " + board.S.teams : "no sales yet";
-    $("exampleTag").hidden = !isSample;
+    const tag = DRAFTS[draftKind] && DRAFTS[draftKind].tag;
+    $("exampleTag").hidden = !tag; if (tag) $("exampleTag").textContent = tag;
+    document.querySelectorAll(".seg button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.draft === draftKind)));
     const cats = $("cats"); cats.textContent = "";
     for (const c of board.cats) {
       const v = s.expected_roto_points_by_category[c];
@@ -372,7 +390,7 @@ Rules:
       renderMarkdown(ui.ans, j.answer);
       turns.push({ role: "user", content: q }, { role: "assistant", content: j.answer });
       if (turns.length > 16) turns = turns.slice(-16);
-      if (j.state_changed && j.state) { isSample = false; setBoard(j.state, false); }
+      if (j.state_changed && j.state) setBoard(j.state, "custom");
       speakAnswer(j.answer);
     } catch (e) {
       ui.ans.textContent = "";
@@ -440,7 +458,7 @@ Rules:
         ui.steps.appendChild(chip); scroll();
         try {
           const r = tb.call(spec.name, input || {});
-          if (MUTATING.has(spec.name)) { isSample = false; renderLedger(); save(); }
+          if (MUTATING.has(spec.name)) { draftKind = "custom"; renderLedger(); save(); }
           return r;
         } catch (e) { chip.classList.add("err"); throw new Error(e.message); }
       },
@@ -478,9 +496,17 @@ Rules:
     e.preventDefault(); setPw($("pw").value); $("pw").value = ""; $("pwForm").hidden = true;
     if (pending) { const q = pending; pending = null; ask(q); }
   });
-  $("bNew").addEventListener("click", () => { if (busy) return; turns = []; const log = $("log"); [...log.querySelectorAll(".msg")].forEach(m => m.remove()); $("intro").hidden = false; });
-  $("bSample").addEventListener("click", () => { if (!busy) setBoard(sampleState(), true); });
-  $("bEmpty").addEventListener("click", () => { if (!busy) setBoard({ me: 0, sales: [] }, false); });
+  $("bNew").addEventListener("click", () => { if (!busy) newChat(); });
+  function newChat() { turns = []; [...$("log").querySelectorAll(".msg")].forEach(m => m.remove()); $("intro").hidden = false; }
+  let noteTimer = null;
+  document.querySelectorAll(".seg button").forEach(b => b.addEventListener("click", () => {
+    if (busy) return;
+    const d = DRAFTS[b.dataset.draft];
+    setBoard(d.state(), b.dataset.draft);
+    newChat();
+    $("draftNote").textContent = d.note + " The chat was cleared.";
+    clearTimeout(noteTimer); noteTimer = setTimeout(() => { $("draftNote").textContent = ""; }, 6000);
+  }));
   for (const ex of EXAMPLES) {
     const b = document.createElement("button"); b.type = "button"; b.className = "chip"; b.textContent = ex;
     b.addEventListener("click", () => ask(ex)); $("chips").appendChild(b);
@@ -493,8 +519,9 @@ Rules:
       data = await r.json();
     } catch (e) { showBanner("Couldn't load the player data. Reload the page."); return; }
     const saved = loadSaved();
-    try { if (saved && saved.state) setBoard(saved.state, !!saved.isSample); else setBoard(sampleState(), true); }
-    catch (e) { setBoard(sampleState(), true); }
+    const savedKind = saved && (saved.draft || (saved.isSample ? "early" : "custom"));
+    try { if (saved && saved.state) setBoard(saved.state, savedKind); else setBoard(sampleState(), "early"); }
+    catch (e) { setBoard(sampleState(), "early"); }
     if (MODE === "server") {
       $("fastWrap").hidden = true;
       $("introText").textContent = "Every price, max bid and roto number comes from the team's auction model. Claude decides which numbers to look up, searches live news, and explains the answer. Use the mic to ask out loud.";

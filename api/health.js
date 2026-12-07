@@ -2,6 +2,7 @@
 "use strict";
 const crypto = require("crypto");
 const { health } = require("../assistant/web/server_agent.js");
+const limiter = require("../assistant/web/limiter.js");
 
 module.exports = async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
@@ -9,5 +10,6 @@ module.exports = async (req, res) => {
   if (want && !(given.length === want.length && crypto.timingSafeEqual(Buffer.from(given), Buffer.from(want)))) {
     res.status(401).json({ error: "Add ?password=... to the address." }); return;
   }
-  res.status(200).json(await health());
+  const [h, limits] = await Promise.all([health(), limiter.status()]);
+  res.status(200).json(Object.assign(h, { limits }));
 };
